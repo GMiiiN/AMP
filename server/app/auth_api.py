@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -13,7 +14,7 @@ from pathlib import Path
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import DateTime, ForeignKey, Integer, String, create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -43,10 +44,19 @@ class RevokedToken(Base):
 
 
 class RegisterRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    # Do not strip whitespace globally: leading/trailing spaces are part of the password.
+    model_config = ConfigDict(extra='forbid')
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+
+    @field_validator('name')
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError('이름을 입력해야 합니다.')
+        return value
 
 
 class LoginRequest(BaseModel):
@@ -86,8 +96,13 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
+# Serialize the first DB initialization within a process. For multiple workers,
+# use an explicit database migration / deployment init step instead.
+_settings_init_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)
-def settings():
+def _load_settings():
     # Do not use an insecure default. Anonymous consultations still work if auth is unconfigured.
     secret = os.getenv('AMP_AUTH_JWT_SECRET', '')
     if len(secret) < 32:
@@ -99,6 +114,16 @@ def settings():
     engine = create_engine(url, connect_args={'check_same_thread': False} if url.startswith('sqlite:') else {})
     Base.metadata.create_all(engine)  # Prototype only; use migrations before production.
     return secret, sessionmaker(engine, expire_on_commit=False)
+
+
+def settings():
+    # Include the cache lookup in the lock so there can be only one first init.
+    with _settings_init_lock:
+        return _load_settings()
+
+
+# Preserve the test utility used by existing callers.
+settings.cache_clear = _load_settings.cache_clear
 
 
 def get_db():
