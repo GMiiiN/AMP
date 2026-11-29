@@ -18,51 +18,42 @@ import { validateAccount } from "../domain/model";
 const terms = [
   {
     title: "이용약관",
-    body: "현재는 모바일 앱의 화면과 동작을 검토하는 프론트엔드 체험판입니다. 실제 서버 계정이나 법률 서비스를 제공하지 않습니다. 정식 서비스의 약관은 운영 정책 확정 후 제공해야 합니다.",
+    body: "회원가입·로그인에 실제 서버 계정을 사용합니다. 약관은 정식 서비스 운영 전 검토가 필요합니다.",
   },
   {
     title: "개인정보 처리 안내",
-    body: "사건, 작성 중인 내용과 프로필은 현재 기기에 저장됩니다. 원본 첨부파일은 저장하거나 전송하지 않습니다. 체험 비밀번호는 앱 실행 메모리에만 유지하며 기기 저장소에 기록하지 않습니다. 계정별 접근 제어 및 저장 암호화가 구현된 정식 서비스가 아니므로 실제 민감정보는 입력하지 마세요. 데이터 삭제 메뉴로 이 앱의 저장 기록을 제거할 수 있습니다.",
+    body: "상담·사건 화면 기록은 현재 앱 실행 중 메모리에서만 유지되고 종료하거나 계정 전환 시 소실됩니다. 회원 계정은 서버 DB에 저장됩니다. 상담 내용은 AI API로 전송될 수 있으니 민감한 정보 입력에 주의해 주세요.",
   },
   {
     title: "법률정보 이용 안내",
-    body: "자료 정리는 법률 전문가의 자문이나 확정적 판단이 아닙니다. 실제 AI 및 판례 검색이 연결되지 않았으며 검증되지 않은 판례나 승소 확률을 제시하지 않습니다.",
+    body: "자료 정리는 법률 전문가의 자문이나 확정적 판단이 아닙니다. AI 및 판례 검색 결과는 참고 정보이며 전문가의 법률 자문을 대체하지 않습니다.",
   },
 ];
 export function Auth({ signup = false }: { signup?: boolean }) {
-  const { account, setAccount, update } = useApp(),
+  const { register, login, busy } = useApp(),
     [name, setName] = useState(""),
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [repeat, setRepeat] = useState(""),
     [consents, setConsents] = useState([false, false, false]),
     [error, setError] = useState("");
-  function submit() {
+  async function submit() {
+    setError("");
     const mail = email.trim().toLowerCase();
-    if (signup) {
-      const msg = validateAccount(name, mail, password, repeat, consents);
-      if (msg) {
-        setError(msg);
-        return;
+    try {
+      if (signup) {
+        const msg = validateAccount(name, mail, password, repeat, consents);
+        if (msg) { setError(msg); return; }
+        await register(name.trim(), mail, password);
+        Alert.alert("회원가입 완료", "가입했습니다. 로그인해 주세요.");
+        router.replace("/login");
+      } else {
+        if (!mail || !password) { setError("이메일과 비밀번호를 입력해 주세요."); return; }
+        await login(mail, password);
+        router.replace("/(tabs)");
       }
-      setAccount({ name: name.trim(), email: mail, password });
-      Alert.alert(
-        "체험 계정 생성",
-        "현재 앱 실행 중에만 로그인할 수 있어요. 앱을 완전히 종료하면 다시 가입해야 합니다.",
-      );
-      router.replace("/login");
-    } else {
-      if (!account || account.email !== mail || account.password !== password) {
-        setError(
-          "이메일 또는 비밀번호를 확인해 주세요. 현재 실행 중에 만든 체험 계정만 로그인할 수 있습니다.",
-        );
-        return;
-      }
-      update((d) => ({
-        ...d,
-        profile: { name: account.name, email: account.email },
-      }));
-      router.replace("/(tabs)");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "요청에 실패했습니다.");
     }
   }
   return (
@@ -87,12 +78,12 @@ export function Auth({ signup = false }: { signup?: boolean }) {
         title={signup ? "내 법률 기록의 시작" : "다시 만나 반가워요"}
         sub={
           signup
-            ? "간단한 정보로 체험 계정을 만들어 보세요."
+            ? "계정을 만들어 상담을 시작해 보세요."
             : "내 상황에 맞는 법률 길잡이"
         }
       />
       <Notice>
-        화면 검토용 체험 계정입니다. 실제로 사용하는 비밀번호는 입력하지 마세요.
+        회원 계정은 서버에 등록됩니다. 비회원 상담 기록은 앱을 종료하거나 회원으로 전환하면 사라집니다.
       </Notice>
       {signup ? (
         <Field
@@ -153,16 +144,14 @@ export function Auth({ signup = false }: { signup?: boolean }) {
       ) : null}
       <Button
         label={signup ? "가입하기" : "로그인"}
-        onPress={submit}
-        disabled={
-          signup
+        onPress={() => { void submit(); }}
+        disabled={busy || (signup
             ? !name.trim() ||
               !email ||
               !password ||
               !repeat ||
               !consents.every(Boolean)
-            : !email || !password
-        }
+            : !email || !password)}
       />
       <View style={[s.row, { marginVertical: 12 }]}>
         <Pressable
@@ -176,7 +165,7 @@ export function Auth({ signup = false }: { signup?: boolean }) {
           onPress={() =>
             Alert.alert(
               "비밀번호 찾기",
-              "서버 이메일 인증 연결 전입니다. 체험 계정은 앱을 다시 시작한 뒤 새로 만들 수 있습니다.",
+              "비밀번호 재설정은 아직 지원하지 않습니다.",
             )
           }
         >
@@ -216,12 +205,12 @@ export function Auth({ signup = false }: { signup?: boolean }) {
   );
 }
 export function Profile() {
-  const { data, update, clear } = useApp(),
+  const { data, update, clear, logout, busy } = useApp(),
     [editing, setEditing] = useState(false),
     [name, setName] = useState(data.profile?.name || "");
   return (
     <Screen>
-      <Heading title="마이페이지" sub="내 정보와 이 기기의 기록을 관리해요." />
+      <Heading title="마이페이지" sub="현재 로그인 상태와 세션 기록을 관리해요." />
       <Card>
         <View style={s.row}>
           <View
@@ -240,7 +229,7 @@ export function Profile() {
           <Button
             secondary
             label="이름 수정"
-            onPress={() => setEditing(!editing)}
+            onPress={() => Alert.alert("준비 중", "서버 프로필 수정은 다음 단계에서 제공됩니다.")}
           />
         ) : (
           <Button
@@ -273,8 +262,7 @@ export function Profile() {
         ) : null}
       </Card>
       <Notice>
-        저장한 사건 {data.cases.length}개 · 기기에 저장된 기록입니다. 계정별
-        서버 동기화는 연결 전입니다.
+        현재 세션의 사건 {data.cases.length}개 · 비회원 및 회원 사건의 영구 저장은 아직 연결 전입니다. 앱을 종료하면 사라집니다.
       </Notice>
       <Card>
         <Pressable
@@ -323,13 +311,12 @@ export function Profile() {
       {data.profile ? (
         <Button
           secondary
-          label="로그아웃"
+          label={busy ? "로그아웃 중" : "로그아웃"}
           onPress={() => {
-            update((d) => ({ ...d, profile: null }));
-            Alert.alert(
-              "로그아웃",
-              "이 기기의 사건 기록은 유지됩니다. 필요하면 체험 데이터 삭제를 이용해 주세요.",
-            );
+            void logout().then((warning) => {
+              router.replace("/(tabs)");
+              Alert.alert("로그아웃", warning || "로그아웃했습니다. 이전 계정의 화면 기록은 모두 초기화했습니다.");
+            });
           }}
         />
       ) : null}
@@ -337,7 +324,7 @@ export function Profile() {
         onPress={() =>
           Alert.alert(
             "모든 체험 데이터를 삭제할까요?",
-            "프로필, 사건 및 작성 중인 내용을 삭제합니다. 되돌릴 수 없습니다.",
+            "현재 실행 중인 임시 기록을 초기화합니다. 회원 계정과 서버 데이터는 삭제하지 않습니다.",
             [
               { text: "취소", style: "cancel" },
               {
@@ -364,7 +351,7 @@ export function Profile() {
             { color: C.danger, textAlign: "center", marginTop: 18 },
           ]}
         >
-          체험 계정 및 데이터 삭제
+          현재 세션 기록 초기화
         </Text>
       </Pressable>
     </Screen>
