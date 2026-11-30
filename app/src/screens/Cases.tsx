@@ -1,4 +1,3 @@
-import { formatDateInput } from "../components/dateInput";
 import React, { useState } from "react";
 import { Text, View, Pressable, Alert } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
@@ -323,9 +322,9 @@ function EditCase({ onDone }: { onDone: () => void }) {
       <Field
         label="확인할 기한 (선택)"
         value={deadline}
-        onChangeText={(text) => setDeadline(formatDateInput(text))}
-        placeholder="숫자 8자리 · 예: 20261130"
-        keyboardType="number-pad"
+        onChangeText={setDeadline}
+        placeholder="YYYY-MM-DD"
+        maxLength={10}
       />
       <Field
         label="메모"

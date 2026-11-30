@@ -1,33 +1,8 @@
 import React from "react";
-import { Alert, Linking, Platform, Text, View } from "react-native";
+import { Alert, Linking, Text, View } from "react-native";
 import { Button, s } from "./ui";
 import { formatJudgmentDate, type Precedent } from "../domain/model";
-import { confirmOpenSource, isOfficialSource } from "../services/officialSource";
-
-/** Web uses a real link: React Native Alert is not implemented on web. */
-function PrecedentSource({ url }: { url: string }) {
-  if (!isOfficialSource(url))
-    return <Text style={s.small}>공식 원문 주소를 확인할 수 없어요.</Text>;
-  return <View style={{ gap: 8 }}>
-    {Platform.OS === "web"
-      ? React.createElement("a", {
-          href: url,
-          target: "_blank",
-          rel: "noopener noreferrer",
-          style: {
-            display: "block", padding: "14px 18px", borderRadius: 12,
-            backgroundColor: "#EAF0E6", color: "#234A3C",
-            textAlign: "center", textDecoration: "underline", fontWeight: 600,
-          },
-          "aria-label": "국가법령정보센터 원문 보기 (새 탭)",
-        }, "국가법령정보센터 원문 보기 ↗")
-      : <Button secondary label="국가법령정보센터 원문 보기" onPress={() =>
-          confirmOpenSource(url,
-            (title, message, buttons) => Alert.alert(title, message, buttons),
-            (address) => Linking.openURL(address))} />}
-    <Text selectable style={s.small}>{url}</Text>
-  </View>;
-}
+import { confirmOpenSource } from "../services/officialSource";
 
 function PrecedentItem({ item }: { item: Precedent }) {
   return <View style={{ gap: 8 }}>
@@ -35,7 +10,7 @@ function PrecedentItem({ item }: { item: Precedent }) {
     <Text style={s.h2}>{item.title}</Text>
     <Text selectable style={s.small}>{item.court} · {formatJudgmentDate(item.judgmentDate)} · {item.caseNumber}</Text>
     <Text style={s.body}>{item.summary}</Text>
-    <PrecedentSource url={item.sourceUrl} />
+    <Button secondary label="국가법령정보센터 원문 보기" onPress={() => confirmOpenSource(item.sourceUrl, Alert.alert, Linking.openURL)} />
   </View>;
 }
 

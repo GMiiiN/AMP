@@ -1,4 +1,3 @@
-import { formatDateInput } from "../components/dateInput";
 import React, { useState, useEffect } from "react";
 import {
   Text,
@@ -148,10 +147,11 @@ export function Situation() {
       </View>
       <Field
         label="발생일"
-        placeholder="숫자 8자리 · 예: 20261001"
+        placeholder="YYYY-MM-DD · 예: 2026-10-01"
         value={d.date}
-        onChangeText={(date) => patch({ date: formatDateInput(date) })}
-        keyboardType="number-pad"
+        onChangeText={(date) => patch({ date })}
+        maxLength={10}
+        keyboardType="numbers-and-punctuation"
       />
       <Field
         label="관련 금액 (선택 · 원)"
@@ -611,9 +611,10 @@ export function Save() {
       <Field
         label="확인할 기한 (선택)"
         value={deadline}
-        onChangeText={(text) => setDeadline(formatDateInput(text))}
-        placeholder="숫자 8자리 · 예: 20261130"
-        keyboardType="number-pad"
+        onChangeText={setDeadline}
+        placeholder="YYYY-MM-DD"
+        maxLength={10}
+        keyboardType="numbers-and-punctuation"
       />
       <Field
         label="메모 (선택)"
