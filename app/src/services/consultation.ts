@@ -1,4 +1,4 @@
-import { localMatch } from "./localMatch";
+import { isOfficialSource, isWebUrl } from "./officialSource";
 import {
   Draft,
   questions,
@@ -20,25 +20,14 @@ export const demoConsultation: ConsultationService = {
     return {
       mode: "demo",
       summary: draft.description,
-      precedents: localMatch(draft.category, draft.description),
+      precedents: [],
       notice:
         draft.category === "기타"
           ? "기타 분야는 판례 검색 대상에서 제외됩니다."
-          : "수록된 판례 90건 중 입력한 상황과 표현이 유사한 최대 3건을 찾습니다. 법적 적용 여부를 판단한 결과는 아닙니다.",
+          : "판례 검색은 서버에서 합니다. 서버 없이 앱만 실행한 데모에서는 판례가 나오지 않습니다.",
     };
   },
 };
-export function isOfficialSource(value: string) {
-  try {
-    const url = new URL(value);
-    return (
-      url.protocol === "https:" &&
-      ["www.law.go.kr", "law.go.kr"].includes(url.hostname)
-    );
-  } catch {
-    return false;
-  }
-}
 /** 화면에 그대로 보여 줄 수 있는 문구를 담은 오류. */
 export class ConsultationError extends Error {}
 export function requestBody(draft: Draft) {
@@ -126,11 +115,23 @@ const apiConsultation: ConsultationService = {
           "summary",
           "sourceUrl",
         ].every((k) => typeof p[k] === "string") ||
+        (p.cited !== undefined && typeof p.cited !== "boolean") ||
         !isOfficialSource(p.sourceUrl)
       )
         throw Error("판례 출처 형식을 확인하지 못했습니다.");
     }
-    return { ...r, precedents: r.precedents.slice(0, 3) };
+    if (
+      r.sources !== undefined &&
+      (!Array.isArray(r.sources) ||
+        r.sources.some(
+          (x: { title?: unknown; url?: unknown } | null) =>
+            typeof x?.title !== "string" || !isWebUrl(x?.url),
+        ))
+    )
+      throw Error("웹 검색 출처 형식을 확인하지 못했습니다.");
+    if (r.searchSuggestionsHtml != null && typeof r.searchSuggestionsHtml !== "string")
+      throw Error("검색 제안 형식을 확인하지 못했습니다.");
+    return r;
   },
 };
 export const consultationService = usesApi ? apiConsultation : demoConsultation;

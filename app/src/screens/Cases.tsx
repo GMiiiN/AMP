@@ -1,5 +1,4 @@
-import { SimilarPrecedents } from "../components/SimilarPrecedent";
-import { localMatch } from "../services/localMatch";
+import { formatDateInput } from "../components/dateInput";
 import React, { useState } from "react";
 import { Text, View, Pressable, Alert } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
@@ -14,8 +13,9 @@ import {
   s,
   C,
 } from "../components/ui";
+import { SimilarPrecedent } from "../components/SimilarPrecedent";
 import { useApp } from "../state/AppProvider";
-import { CaseRecord, todoLabels, validDate } from "../domain/model";
+import { CaseRecord, todoLabels, validDate, wasWebSearchAnswer } from "../domain/model";
 import { CaseCard } from "./Home";
 export function Cases() {
   const { data } = useApp(),
@@ -174,7 +174,12 @@ export function CaseDetail() {
             <Text style={s.body}>
               {c.result?.summary || "저장한 결과가 없습니다."}
             </Text>
-            {c.result && <SimilarPrecedents items={(c.result.mode === "demo" ? localMatch(c.category, c.description) : c.result.precedents)} />}
+            {c.result && <SimilarPrecedent items={c.result.precedents} />}
+            {wasWebSearchAnswer(c.result) ? (
+              <Text style={s.small}>
+                웹 검색으로 답한 결과입니다. 사건 기록에는 답변 내용만 저장하고 웹 출처와 검색 제안은 저장하지 않습니다.
+              </Text>
+            ) : null}
             <Text style={s.h2}>메모</Text>
             <Text style={s.body}>{c.memo || "메모가 없습니다."}</Text>
           </Card>
@@ -318,9 +323,9 @@ function EditCase({ onDone }: { onDone: () => void }) {
       <Field
         label="확인할 기한 (선택)"
         value={deadline}
-        onChangeText={setDeadline}
-        placeholder="YYYY-MM-DD"
-        maxLength={10}
+        onChangeText={(text) => setDeadline(formatDateInput(text))}
+        placeholder="숫자 8자리 · 예: 20261130"
+        keyboardType="number-pad"
       />
       <Field
         label="메모"

@@ -1,5 +1,4 @@
-import { SimilarPrecedents } from "../components/SimilarPrecedent";
-import { localMatch } from "../services/localMatch";
+import { formatDateInput } from "../components/dateInput";
 import React, { useState, useEffect } from "react";
 import {
   Text,
@@ -23,6 +22,9 @@ import {
   s,
   C,
 } from "../components/ui";
+import { SimilarPrecedent } from "../components/SimilarPrecedent";
+import { WebSources } from "../components/WebSources";
+import { SearchSuggestions } from "../components/SearchSuggestions";
 import { useApp } from "../state/AppProvider";
 import {
   categories,
@@ -146,11 +148,10 @@ export function Situation() {
       </View>
       <Field
         label="발생일"
-        placeholder="YYYY-MM-DD · 예: 2026-10-01"
+        placeholder="숫자 8자리 · 예: 20261001"
         value={d.date}
-        onChangeText={(date) => patch({ date })}
-        maxLength={10}
-        keyboardType="numbers-and-punctuation"
+        onChangeText={(date) => patch({ date: formatDateInput(date) })}
+        keyboardType="number-pad"
       />
       <Field
         label="관련 금액 (선택 · 원)"
@@ -485,6 +486,7 @@ export function Result() {
             <Text selectable style={[s.body, { color: C.text }]}>
               {result.summary}
             </Text>
+            <SearchSuggestions html={result.searchSuggestionsHtml} />
             <Text style={s.small}>
               {d.category} · {d.date}
               {d.amount ? ` · ${Number(d.amount).toLocaleString()}원` : ""}
@@ -497,7 +499,9 @@ export function Result() {
             ))}
           </Card>
           <Card>
-            <SimilarPrecedents items={(result.mode === "demo" ? localMatch(d.category, d.description) : result.precedents)} />
+            <Text style={s.badge}>02 · 관련 판례</Text>
+            <SimilarPrecedent items={result.precedents} />
+            <WebSources items={result.sources} />
             {result.searchMethod === "tfidf" && result.precedents.length ? (
               <Text style={s.small}>
                 의미 검색을 쓸 수 없어 키워드 검색으로 찾은 판례입니다.
@@ -607,10 +611,9 @@ export function Save() {
       <Field
         label="확인할 기한 (선택)"
         value={deadline}
-        onChangeText={setDeadline}
-        placeholder="YYYY-MM-DD"
-        maxLength={10}
-        keyboardType="numbers-and-punctuation"
+        onChangeText={(text) => setDeadline(formatDateInput(text))}
+        placeholder="숫자 8자리 · 예: 20261130"
+        keyboardType="number-pad"
       />
       <Field
         label="메모 (선택)"
