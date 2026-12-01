@@ -9,32 +9,84 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Same rules as python-dotenv (used by the server): optional "export ",
+# quoted values with escapes, and " # comment" after the value.
+_ENV_LINE = re.compile(r'^([ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.]*)[ \t]*=[ \t]*)([^\r\n]*)$')
+_QUOTED = {"'": (re.compile(r"'((?:\\.|[^'\\])*)'"), re.compile(r"\\([\\'])")),
+           '"': (re.compile(r'"((?:\\.|[^"\\])*)"'), re.compile(r"""\\([\\'"abfnrtv])"""))}
+_ESCAPES = {'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+
+
+def split_env_value(raw):
+    """Return (value, trailing comment) or None when dotenv would skip the line."""
+    if raw[:1] in _QUOTED:
+        quoted, escape = _QUOTED[raw[0]]
+        match = quoted.match(raw)
+        rest = raw[match.end():] if match else ''
+        if not match or not re.fullmatch(r'[ \t]*(?:#.*)?', rest):
+            return None
+        return escape.sub(lambda m: _ESCAPES.get(m[1], m[1]), match[1]), rest
+    comment = re.search(r'\s+#.*', raw)
+    if comment:
+        return raw[:comment.start()].rstrip(), raw[comment.start():]
+    return raw.rstrip(), ''
+
+
 def read_env(path):
     values = {}
     for line in path.read_text(encoding='utf-8-sig').splitlines():
-        match = re.match(r'^\s*([A-Za-z_][A-Za-z_0-9]*)\s*=\s*(.*)$', line)
-        if match:
-            values[match[1]] = match[2].strip().strip('\"\'')
+        match = _ENV_LINE.match(line)
+        parsed = match and split_env_value(match[3])
+        if parsed:
+            values[match[2]] = parsed[0]
     return values
+
+
+def write_text_atomic(path, text):
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=path.name + '.', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as file:
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
 
 
 def set_env(path, key, value):
     if '\n' in value or '\r' in value:
         raise ValueError('Settings must be a single line.')
-    text = path.read_text(encoding='utf-8-sig')
-    pattern = re.compile(r'^\s*' + re.escape(key) + r'\s*=.*$', re.MULTILINE)
-    line = key + '=' + value
-    if pattern.search(text):
-        text = pattern.sub(lambda _: line, text)
-    else:
-        text = text.rstrip() + '\n' + line + '\n'
-    path.write_text(text, encoding='utf-8')
+    with open(path, encoding='utf-8', newline='') as file:
+        text = file.read()
+    bom = '\ufeff' if text.startswith('\ufeff') else ''
+    lines = text[len(bom):].splitlines(keepends=True)
+    found = False
+    for index, line in enumerate(lines):
+        body = line.rstrip('\r\n')
+        match = _ENV_LINE.match(body)
+        if not match or match[2] != key:
+            continue
+        parsed = split_env_value(match[3])
+        # Keep the line's prefix and inline comment; replace only the value.
+        lines[index] = match[1] + value + (parsed[1] if parsed else '') + line[len(body):]
+        found = True
+    if not found:
+        if lines and not lines[-1].endswith(('\n', '\r')):
+            lines[-1] += '\n'
+        lines.append(key + '=' + value + '\n')
+    write_text_atomic(path, bom + ''.join(lines))
 
 
 def ensure_env(folder):
