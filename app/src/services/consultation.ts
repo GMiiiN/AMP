@@ -90,7 +90,7 @@ const apiConsultation: ConsultationService = {
       r.questions.some((x: unknown) => typeof x !== "string" || !x.trim()) ||
       !["generated", "template"].includes(r.mode)
     )
-      throw Error("질문 응답 형식이 올바르지 않습니다.");
+      throw new ConsultationError("질문 응답 형식이 올바르지 않습니다.");
     return { questions: r.questions, mode: r.mode };
   },
   async getResult(draft) {
@@ -100,12 +100,13 @@ const apiConsultation: ConsultationService = {
       typeof r.summary !== "string" ||
       typeof r.notice !== "string" ||
       !Array.isArray(r.precedents) ||
-      (r.searchMethod !== undefined &&
+      (r.searchMethod != null &&
         !["embedding", "tfidf"].includes(r.searchMethod))
     )
-      throw Error("결과 응답 형식이 올바르지 않습니다.");
+      throw new ConsultationError("결과 응답 형식이 올바르지 않습니다.");
     for (const p of r.precedents) {
       if (
+        !p || typeof p !== "object" ||
         ![
           "id",
           "title",
@@ -118,7 +119,7 @@ const apiConsultation: ConsultationService = {
         (p.cited !== undefined && typeof p.cited !== "boolean") ||
         !isOfficialSource(p.sourceUrl)
       )
-        throw Error("판례 출처 형식을 확인하지 못했습니다.");
+        throw new ConsultationError("판례 출처 형식을 확인하지 못했습니다.");
     }
     if (
       r.sources !== undefined &&
@@ -128,10 +129,10 @@ const apiConsultation: ConsultationService = {
             typeof x?.title !== "string" || !isWebUrl(x?.url),
         ))
     )
-      throw Error("웹 검색 출처 형식을 확인하지 못했습니다.");
+      throw new ConsultationError("웹 검색 출처 형식을 확인하지 못했습니다.");
     if (r.searchSuggestionsHtml != null && typeof r.searchSuggestionsHtml !== "string")
-      throw Error("검색 제안 형식을 확인하지 못했습니다.");
-    return r;
+      throw new ConsultationError("검색 제안 형식을 확인하지 못했습니다.");
+    return { ...r, searchMethod: r.searchMethod ?? undefined };
   },
 };
 export const consultationService = usesApi ? apiConsultation : demoConsultation;
