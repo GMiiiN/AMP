@@ -431,7 +431,11 @@ export function Result() {
   const [retrying, setRetrying] = useState(false),
     [retryError, setRetryError] = useState(""),
     requesting = useRef(false),
-    mounted = useRef(false);
+    mounted = useRef(false),
+    latestResult = useRef(d.result);
+  useEffect(() => {
+    latestResult.current = d.result;
+  }, [d.result]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -448,12 +452,13 @@ export function Result() {
     consultationService
       .getResult(d)
       .then((r) => {
-        if (!mounted.current) return;
+        // 화면을 떠났거나 그사이 입력이 바뀌었으면 늦게 온 답변은 버린다.
+        if (!mounted.current || latestResult.current !== previous) return;
         if (r.mode !== "rag") {
           setRetryError(failed);
           return;
         }
-        setResult((current) => (current === previous ? r : current));
+        setResult(r);
         update((a) => ({ ...a, draft: replaceResult(a.draft, previous, r) }));
       })
       .catch((e) => {
