@@ -104,6 +104,7 @@ class RetrievalTests(ApiTestCase):
             response = self.client.post('/api/consultations/result', json=REQUEST)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['mode'], 'retrieval')
+            self.assertIn('AI 미설정', response.json()['notice'])  # 앱이 이 문구로 AI 재시도 버튼을 숨긴다
             self.assertEqual(response.json()['searchMethod'], 'tfidf')
             self.assertEqual(response.json()['precedents'][0]['id'], 'fixture-1')
 

@@ -1,5 +1,5 @@
 import { formatDateInput } from "../components/dateInput";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Text,
   View,
@@ -34,6 +34,8 @@ import {
   makeCase,
   emptyDraft,
   validDate,
+  canRetryAnswer,
+  replaceResult,
 } from "../domain/model";
 import {
   consultationService,
@@ -426,6 +428,42 @@ export function Result() {
       active = false;
     };
   }, [d.category, d.description, retry]);
+  const [retrying, setRetrying] = useState(false),
+    [retryError, setRetryError] = useState(""),
+    requesting = useRef(false),
+    mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  /** AI 답변만 다시 요청한다. AI 답변이 올 때까지 이미 찾은 판례는 화면과 초안에 그대로 둔다. */
+  function retryAnswer(previous: ConsultationResult) {
+    if (requesting.current) return;
+    requesting.current = true;
+    setRetrying(true);
+    setRetryError("");
+    const failed = "AI 요약을 만들지 못했어요. 잠시 후 다시 시도해 주세요.";
+    consultationService
+      .getResult(d)
+      .then((r) => {
+        if (!mounted.current) return;
+        if (r.mode !== "rag") {
+          setRetryError(failed);
+          return;
+        }
+        setResult((current) => (current === previous ? r : current));
+        update((a) => ({ ...a, draft: replaceResult(a.draft, previous, r) }));
+      })
+      .catch((e) => {
+        if (mounted.current) setRetryError(errorMessage(e, failed));
+      })
+      .finally(() => {
+        requesting.current = false;
+        if (mounted.current) setRetrying(false);
+      });
+  }
   return (
     <Screen
       footer={
@@ -486,6 +524,17 @@ export function Result() {
             <Text selectable style={[s.body, { color: C.text }]}>
               {result.summary}
             </Text>
+            {result === d.result && canRetryAnswer(result) ? (
+              <>
+                {retryError ? <Text style={s.error}>{retryError}</Text> : null}
+                <Button
+                  secondary
+                  label={retrying ? "AI 요약을 요청하고 있어요…" : "AI 요약 다시 시도"}
+                  onPress={() => retryAnswer(result)}
+                  disabled={retrying}
+                />
+              </>
+            ) : null}
             <SearchSuggestions html={result.searchSuggestionsHtml} />
             <Text style={s.small}>
               {d.category} · {d.date}

@@ -8,6 +8,8 @@ import {
   validateAccount,
   draftQuestions,
   questions,
+  canRetryAnswer,
+  replaceResult,
 } from "../src/domain/model.ts";
 const good = () => ({
   ...emptyDraft(),
@@ -110,4 +112,20 @@ test("saved cases keep generated questions only together with the result", () =>
   const dropped = makeCase(d, { ...opts, keepResult: false });
   assert.equal(dropped.questions, undefined);
   assert.deepEqual(dropped.answers, []);
+});
+test("AI 답변만 실패한 판례 검색 결과에서만 다시 시도할 수 있다", () => {
+  const r = { mode: "retrieval", summary: "", precedents: [{ id: "1" }], notice: "AI 요약을 생성하지 못해 판례를 표시합니다." };
+  assert.equal(canRetryAnswer(r), true);
+  assert.equal(canRetryAnswer({ ...r, mode: "rag" }), false);
+  assert.equal(canRetryAnswer({ ...r, precedents: [] }), false);
+  assert.equal(canRetryAnswer({ ...r, notice: "AI 미설정: 검색 결과만 제공합니다." }), false);
+});
+test("다시 시도한 결과는 입력이 바뀐 초안을 덮어쓰지 않는다", () => {
+  const previous = { mode: "retrieval", summary: "", precedents: [], notice: "" },
+    next = { ...previous, mode: "rag" };
+  assert.equal(replaceResult({ ...good(), result: previous }, previous, next).result, next);
+  const edited = { ...good(), result: undefined };
+  assert.equal(replaceResult(edited, previous, next), edited);
+  const other = { ...good(), result: { ...previous } };
+  assert.equal(replaceResult(other, previous, next), other);
 });

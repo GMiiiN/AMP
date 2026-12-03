@@ -99,6 +99,22 @@ export type ConsultationResult = {
   /** 사건 기록에 저장하면서 웹 출처·Search Suggestions 를 뺐음 */
   webSourcesOmitted?: boolean;
 };
+/** 판례는 찾았지만 AI 답변이 없어 다시 요청해 볼 만한 결과인지. 서버에 AI 키가 없으면(notice의 "AI 미설정") 다시 요청해도 같다. */
+export function canRetryAnswer(result: ConsultationResult) {
+  return (
+    result.mode === "retrieval" &&
+    result.precedents.length > 0 &&
+    !result.notice.includes("AI 미설정")
+  );
+}
+/** 다시 요청한 결과로 바꾼다. 그사이 입력이 바뀌어 초안의 결과가 달라졌으면 그대로 둔다. */
+export function replaceResult(
+  draft: Draft,
+  previous: ConsultationResult,
+  next: ConsultationResult,
+): Draft {
+  return draft.result === previous ? { ...draft, result: next } : draft;
+}
 /** 사건 기록에는 웹 검색 답변 텍스트만 남기고 웹 출처와 Search Suggestions 는 저장하지 않는다. */
 export function resultForCase(result?: ConsultationResult): ConsultationResult | undefined {
   if (!result) return undefined;
