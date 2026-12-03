@@ -70,7 +70,14 @@ async def make_result(request: ConsultationRequest, mode: str, ai: GeminiService
     try:
         answer = await ai.generate_answer(rag.situation_payload(request), found.records)
     except AiUnavailable:
-        raise ai_unavailable() from None
+        # 검색 성공과 AI 요약 성공은 별개다. 생성 장애로 확보한 근거까지 버리지 않는다.
+        logger.warning('answer generation unavailable, returning retrieved precedents')
+        return ConsultationResult(
+            mode='retrieval', searchMethod=found.method,
+            summary=request.description,
+            precedents=[Precedent(**r) for r in found.records],
+            notice=f'{NOTICE} AI 요약을 생성하지 못해 입력한 상황과 검색된 판례를 표시합니다. '
+                   'AI 분석은 포함되지 않습니다. 판례 원문과 사실관계 차이를 확인해 주세요.')
     # 화면은 유사도 순으로 '가장 유사한 판례' 1건과 '비슷한 판례'를 함께 보여 주므로 검색된 판례를 모두 돌려주고,
     # AI 답변이 인용한 판례에는 cited 를 표시한다. 인용 ID는 generate_answer 에서 검색된 판례 안에 있는지 이미 검증한다.
     return ConsultationResult(mode='rag', summary=answer.summary, searchMethod=found.method,

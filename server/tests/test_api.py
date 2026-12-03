@@ -143,13 +143,35 @@ class RetrievalTests(ApiTestCase):
         self.assertEqual(data['searchMethod'], 'tfidf')
         self.assertEqual(data['mode'], 'rag')
 
-    def test_answer_failure_returns_retry_error(self):
+    def test_answer_failure_keeps_retrieved_precedents(self):
         path = self.make_index([record()])
         self.use_ai(FakeAI(fail_generate=True))
         with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': str(path)}):
             response = self.client.post('/api/consultations/result', json=REQUEST)
-        self.assertEqual(response.status_code, 502)
-        self.assertEqual(response.json()['error']['code'], 'AI_UNAVAILABLE')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['mode'], 'retrieval')
+        self.assertEqual(data['summary'], REQUEST['description'])
+        self.assertEqual(data['searchMethod'], 'tfidf')
+        self.assertEqual([p['id'] for p in data['precedents']], ['fixture-1'])
+        self.assertEqual(data['precedents'][0]['sourceUrl'], record()['sourceUrl'])
+        self.assertFalse(data['precedents'][0]['cited'])
+        self.assertIn('AI 분석은 포함되지 않습니다', data['notice'])
+
+    def test_answer_failure_keeps_top_three_and_sources(self):
+        scores = {'s50': 0.50, 's65': 0.65, 's75': 0.75, 's85': 0.85, 's95': 0.95}
+        records = [record(id, summary=f'임금 테스트 {id}') for id in scores]
+        path = self.make_index(records, ScoredEmbedder(scores))
+        self.use_ai(FakeAI(fail_generate=True))
+        with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': str(path)}):
+            response = self.client.post('/api/consultations/result', json=REQUEST)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['mode'], 'retrieval')
+        self.assertEqual(data['searchMethod'], 'embedding')
+        self.assertEqual([p['id'] for p in data['precedents']], ['s95', 's85', 's75'])
+        self.assertTrue(all(p['sourceUrl'] == record()['sourceUrl'] for p in data['precedents']))
+        self.assertTrue(all(not p['cited'] for p in data['precedents']))
 
     def test_no_match_does_not_call_generation(self):
         path = self.make_index([record(category='교통사고')])
@@ -249,8 +271,10 @@ class QuestionTests(ApiTestCase):
         path = self.make_index([record()], FakeEmbedder())
         with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': str(path)}):
             response = self.client.post('/api/consultations/result', json=REQUEST)
-        self.assertEqual(response.status_code, 502)
-        self.assertEqual(response.json()['error']['code'], 'AI_UNAVAILABLE')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['mode'], 'retrieval')
+        self.assertEqual(response.json()['searchMethod'], 'tfidf')
+        self.assertEqual(response.json()['precedents'][0]['id'], 'fixture-1')
         self.assertEqual(client.aio.models.embed_content.await_count, 1)
 
     def test_questions_are_paired_with_answers(self):
