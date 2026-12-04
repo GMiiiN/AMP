@@ -139,6 +139,27 @@ export type Draft = {
   evidence: Evidence[];
   checks: boolean[];
 };
+/** 질문과 결과를 요청하는 내용. 요청한 뒤 이 값이 바뀌었으면 늦게 온 응답은 쓰지 않는다. */
+export const contentKey = (d: Draft) =>
+  JSON.stringify([
+    d.category,
+    d.date,
+    d.amount,
+    d.description,
+    d.answers.map((answer, i) => [d.questions?.[i], answer]),
+  ]);
+/** 상황을 고친다. 내용이 바뀌면 그 내용으로 받은 추가 질문·답·결과를 비운다. 첨부 변경은 해당 없음. */
+export function editDraft(draft: Draft, change: Partial<Draft>): Draft {
+  const next = { ...draft, ...change };
+  if (contentKey(next) === contentKey(draft)) return next;
+  return {
+    ...next,
+    questions: undefined,
+    questionMode: undefined,
+    answers: [],
+    result: undefined,
+  };
+}
 export type CaseRecord = Draft & {
   id: string;
   title: string;

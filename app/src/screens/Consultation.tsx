@@ -7,7 +7,7 @@ import {
   Alert,
   ActivityIndicator,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useIsFocused } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as DocumentPicker from "expo-document-picker";
 import {
@@ -34,12 +34,13 @@ import {
   makeCase,
   emptyDraft,
   validDate,
+  contentKey,
+  editDraft,
 } from "../domain/model";
 import {
   consultationService,
   usesApi,
   errorMessage,
-  ConsultationResult,
 } from "../services/consultation";
 export function Situation() {
   const { data, update } = useApp(),
@@ -47,21 +48,7 @@ export function Situation() {
     [error, setError] = useState(""),
     [picking, setPicking] = useState(false);
   function patch(change: Partial<typeof d>) {
-    update((a) => {
-      // 상황 내용이 바뀌면 그에 맞춰 만든 추가 질문도 다시 받는다. 첨부 변경은 해당 없음.
-      const changed = (
-        ["category", "date", "amount", "description"] as const
-      ).some((k) => k in change && change[k] !== a.draft[k]);
-      return {
-        ...a,
-        draft: {
-          ...a.draft,
-          result: undefined,
-          ...(changed ? { questions: undefined, questionMode: undefined } : {}),
-          ...change,
-        },
-      };
-    });
+    update((a) => ({ ...a, draft: editDraft(a.draft, change) }));
   }
   async function pick() {
     setPicking(true);
@@ -223,6 +210,7 @@ export function Situation() {
 }
 export function Questions() {
   const { data, update } = useApp(),
+    focused = useIsFocused(),
     [index, setIndex] = useState(0),
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
@@ -231,40 +219,38 @@ export function Questions() {
   const loaded = list.length > 0;
   useEffect(() => {
     // 이미 받은 질문이 있으면 다시 요청하지 않는다(뒤로 갔다 와도 질문·답 유지).
-    if (loaded) return;
-    let active = true;
+    // 다른 화면 뒤에 있는 동안에도 요청하지 않는다. 상황을 고쳤으면 이 화면으로 돌아왔을 때 한 번 받는다.
+    if (!focused || loaded) return;
     consultationService
       .getQuestions(d)
       .then((q) => {
-        if (!active) return;
         setIndex(0);
-        // 질문이 새로 바뀌었으므로 이전 질문에 대한 답과 결과는 버린다.
-        update((a) => ({
-          ...a,
-          draft: {
-            ...a.draft,
-            questions: q.questions,
-            questionMode: q.mode,
-            answers: [],
-            result: undefined,
-          },
-        }));
+        update((a) =>
+          contentKey(a.draft) === contentKey(d)
+            ? {
+                ...a,
+                draft: {
+                  ...a.draft,
+                  questions: q.questions,
+                  questionMode: q.mode,
+                },
+              }
+            : a,
+        );
       })
-      .catch((e) => {
-        if (active)
-          setError(
-            errorMessage(
-              e,
-              "질문을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.",
-            ),
-          );
-      });
-    return () => {
-      active = false;
-    };
-  }, [loaded, retry]);
+      .catch((e) =>
+        setError(
+          errorMessage(
+            e,
+            "질문을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.",
+          ),
+        ),
+      );
+  }, [focused, loaded, retry]);
   function answer(value: string) {
     update((a) => {
+      // 질문이 오기 전에는 답할 수 없고, 같은 답을 다시 눌러도 결과를 새로 받지 않는다.
+      if (!loaded || a.draft.answers[index] === value) return a;
       const answers = [...a.draft.answers];
       answers[index] = value;
       return { ...a, draft: { ...a.draft, result: undefined, answers } };
@@ -395,37 +381,36 @@ export function Questions() {
 }
 export function Result() {
   const { data, update } = useApp(),
-    [result, setResult] = useState<ConsultationResult | null>(
-      data.draft.result || null,
-    ),
-    [error, setError] = useState(""),
-    [retry, setRetry] = useState(0);
-  const d = data.draft;
+    focused = useIsFocused(),
+    // 요청에 실패한 내용과 오류 문구. 내용을 고치면 오류 대신 새 결과를 받는다.
+    [errors, setErrors] = useState<Record<string, string>>({});
+  const d = data.draft,
+    result = d.result,
+    key = contentKey(d),
+    error = !result && errors[key];
   useEffect(() => {
     // 받은 결과가 남아 있으면 다시 요청하지 않는다. 상황·답을 고치면 결과가 지워져 새로 받는다.
-    if (d.result) return;
-    let active = true;
+    // 다른 화면 뒤에 있는 동안에는 요청하지 않고, 이 화면으로 돌아왔을 때 한 번 받는다.
+    if (!focused || result || error) return;
     consultationService
       .getResult(d)
-      .then((r) => {
-        if (active) {
-          setResult(r);
-          update((a) => ({ ...a, draft: { ...a.draft, result: r } }));
-        }
-      })
-      .catch((e) => {
-        if (active)
-          setError(
-            errorMessage(
-              e,
-              "결과를 불러오지 못했어요. 서버 연결과 설정을 확인해 주세요.",
-            ),
-          );
-      });
-    return () => {
-      active = false;
-    };
-  }, [d.category, d.description, retry]);
+      .then((r) =>
+        update((a) =>
+          contentKey(a.draft) === key
+            ? { ...a, draft: { ...a.draft, result: r } }
+            : a,
+        ),
+      )
+      .catch((e) =>
+        setErrors((all) => ({
+          ...all,
+          [key]: errorMessage(
+            e,
+            "결과를 불러오지 못했어요. 서버 연결과 설정을 확인해 주세요.",
+          ),
+        })),
+      );
+  }, [focused, result, error, key]);
   return (
     <Screen
       footer={
@@ -460,13 +445,7 @@ export function Result() {
       {error ? (
         <>
           <Text style={s.error}>{error}</Text>
-          <Button
-            label="불러오기 재시도"
-            onPress={() => {
-              setError("");
-              setRetry((v) => v + 1);
-            }}
-          />
+          <Button label="불러오기 재시도" onPress={() => setErrors({})} />
         </>
       ) : !result ? (
         <View style={{ gap: 8 }}>

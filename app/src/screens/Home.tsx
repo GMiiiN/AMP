@@ -13,7 +13,7 @@ import {
   s,
   C,
 } from "../components/ui";
-import { categories, Category, CaseRecord } from "../domain/model";
+import { categories, Category, CaseRecord, editDraft } from "../domain/model";
 import { usesApi } from "../services/consultation";
 import { useApp } from "../state/AppProvider";
 export function CaseCard({ item }: { item: CaseRecord }) {
@@ -52,7 +52,7 @@ export function CaseCard({ item }: { item: CaseRecord }) {
 export function CategoryGrid({ compact = false }: { compact?: boolean }) {
   const { update } = useApp();
   function select(name: Category) {
-    update((d) => ({ ...d, draft: { ...d.draft, category: name } }));
+    update((d) => ({ ...d, draft: editDraft(d.draft, { category: name }) }));
     router.push("/situation");
   }
   return (
@@ -125,7 +125,7 @@ export default function Home() {
           if (search.trim()) {
             update((d) => ({
               ...d,
-              draft: { ...d.draft, description: search },
+              draft: editDraft(d.draft, { description: search }),
             }));
             router.push("/categories");
           }
@@ -138,7 +138,7 @@ export default function Home() {
           onPress={() => {
             update((d) => ({
               ...d,
-              draft: { ...d.draft, description: search },
+              draft: editDraft(d.draft, { description: search }),
             }));
             router.push("/categories");
           }}
