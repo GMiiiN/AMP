@@ -543,7 +543,9 @@ export function Result() {
       )}
       {/* 05 · 도움받을 곳은 결과를 받지 못한 오류 때도 기본값으로 보여 준다. 불러오는 중에만 숨긴다. */}
       {error || result ? (
-        <HelpCard category={d.category} lawyer={result?.lawyer} />
+        <View style={error ? { marginTop: 16 } : undefined}>
+          <HelpCard category={d.category} lawyer={result?.lawyer} />
+        </View>
       ) : null}
     </Screen>
   );
