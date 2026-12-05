@@ -23,8 +23,8 @@ const draft = (change = {}) => ({
   checks: [false, false, false],
   ...change,
 });
-const appData = (change = {}, region) => ({ version: 1, profile: null, cases: [], draft: draft(change), region });
-const AI = { field: "C0108", reason: "보증금을 돌려받지 못한 임대차 문제예요.", questions: ["보증금은 언제 받나요?"], documents: ["임대차계약서"] };
+const appData = (change = {}) => ({ version: 1, profile: null, cases: [], draft: draft(change) });
+const AI = { questions: ["보증금은 언제 받나요?"], documents: ["임대차계약서"] };
 
 /** 컴포넌트를 함수로 불러 돌려준 요소를 shown 에 둔다(훅은 Probe 안에서 돈다). */
 let shown;
@@ -35,7 +35,7 @@ function Probe({ render }) {
 const find = (predicate) => [...elements(shown)].filter(predicate);
 const byName = (name) => find((e) => e.type?.name === name);
 
-// ---------- 결과 화면: 옛 결과의 분야·이유를 넘기지 않기 ----------
+// ---------- 결과 화면: 옛 결과의 질문·자료를 넘기지 않기 ----------
 let pending = [];
 function HelpCardStub() {
   return null;
@@ -59,7 +59,7 @@ const screens = loader({
 })("screens/Consultation.tsx");
 const card = () => find((e) => e.type === HelpCardStub)[0];
 
-test("결과 화면: 내용을 고친 뒤 재요청이 실패하면 카드에 옛 분야·이유를 넘기지 않고, 고른 분야도 버린다", async () => {
+test("결과 화면: 내용을 고친 뒤 재요청이 실패하면 카드에 옛 질문·자료를 넘기지 않는다", async () => {
   pending = [];
   const root = await mount(
     createElement(Provider, { initial: appData() }, createElement(Probe, { render: () => screens.Result({}) })),
@@ -71,7 +71,7 @@ test("결과 화면: 내용을 고친 뒤 재요청이 실패하면 카드에 �
     pending[0].ok({ mode: "rag", summary: "요약", precedents: [], notice: "", lawyer: AI }),
   );
   const first = card();
-  assert.equal(first.props.lawyer.field, "C0108");
+  assert.deepEqual(first.props.lawyer, AI);
   assert.equal(first.props.category, "전세사기");
 
   // 내용을 고치면(상황 입력 화면이 결과를 비운다) 새로 요청하고, 그동안 카드를 숨긴다.
@@ -81,12 +81,11 @@ test("결과 화면: 내용을 고친 뒤 재요청이 실패하면 카드에 �
   assert.equal(pending.length, 2);
   assert.equal(card(), undefined);
 
-  // 재요청이 실패하면 카드는 기본값으로 보이고, 옛 결과의 lawyer 는 넘기지 않는다. key 가 바뀌어 고른 분야도 버린다.
+  // 재요청이 실패하면 카드는 기관만 보이고, 옛 결과의 lawyer 는 넘기지 않는다.
   await act(async () => pending[1].fail(new Error("서버에 연결하지 못했어요.")));
   const failed = card();
   assert.ok(failed, "오류 때도 카드는 보인다");
   assert.equal(failed.props.lawyer, undefined);
-  assert.notEqual(failed.key, first.key);
   assert.match(text(shown), /서버에 연결하지 못했어요/);
 
   // 다시 시도하는 동안에도 카드를 숨긴다.
@@ -98,107 +97,63 @@ test("결과 화면: 내용을 고친 뒤 재요청이 실패하면 카드에 �
 });
 
 // ---------- 카드 동작 ----------
-let alerts, opened, fontScale;
+let alerts, opened;
 const reactNative = new Proxy(
   {
     Alert: { alert: (...a) => alerts.push(a) },
     Linking: { openURL: async (url) => opened.push(url) },
-    useWindowDimensions: () => ({ fontScale }),
-    StyleSheet: { absoluteFill: {} },
   },
   { get: (parts, name) => (name in parts ? parts[name] : name === "__esModule" || (parts[name] = () => null)) },
 );
 const { HelpCard } = loader({
   "react-native": reactNative,
-  "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
   "./ui": blank(),
-  "../state/AppProvider": appProvider,
 })("components/HelpCard.tsx");
 
-async function renderCard(props, region) {
+async function renderCard(props) {
   alerts = [];
   opened = [];
-  fontScale ??= 1;
-  return mount(
-    createElement(
-      Provider,
-      { initial: appData({}, region) },
-      createElement(Probe, { render: () => HelpCard(props) }),
-    ),
-  );
+  return mount(createElement(Probe, { render: () => HelpCard(props) }));
 }
-const button = (label) => find((e) => e.props.label === label)[0];
-const sheet = () => byName("PickSheet")[0].props;
-const pickBox = (label) => byName("PickBox").find((e) => e.props.label === label);
+const buttons = () => find((e) => e.props.label && e.props.secondary);
+const button = (accessibilityLabel) => buttons().find((e) => e.props.accessibilityLabel === accessibilityLabel);
 
-test("카드: 지역 없이 [변호사 찾기]를 누르면 지역 창이 열리고, 지역을 고르면 저장하고 바로 '나의 변호사'를 연다", async () => {
+test("카드: 상담 분야의 기관과 공통 기관을 이름·소개·전화·홈페이지로 보여 준다", async () => {
   const root = await renderCard({ category: "전세사기", lawyer: AI });
-  assert.equal(button("변호사 찾기").props.accessibilityLabel, "변호사 찾기");
-  await act(async () => button("변호사 찾기").props.onPress());
-  assert.deepEqual([sheet().open, sheet().kind], [true, "find"]);
-  assert.deepEqual(opened, []);
-  await act(async () => sheet().onChoose("L01"));
-  assert.equal(store.data.region, "L01");
-  assert.equal(sheet().open, false);
-  assert.deepEqual(opened, ["https://www.klaw.or.kr/search?location1=L01&category1=C01&category2=C0108"]);
-  assert.equal(pickBox("지역").props.value, "서울");
-  assert.equal(button("변호사 찾기").props.accessibilityLabel, "변호사 찾기, 브라우저에서 열려요");
+  assert.match(text(shown), /이런 곳에서 도움받을 수 있어요/);
+  assert.match(text(shown), /HUG 전세피해 및 예방지원센터/);
+  assert.match(text(shown), /전세 피해 상담과 법률·심리 지원 연계/);
+  assert.deepEqual(buttons().map((e) => e.props.label), [
+    "전화 1533-8119", "홈페이지", "전화 132", "홈페이지", "전화 132", "홈페이지", "전화 110", "홈페이지",
+  ]);
+  assert.doesNotMatch(text(shown), /변호사|나의 변호사|지역/);
   await act(async () => root.unmount());
 });
 
-test("카드: 지역이 있으면 [변호사 찾기]가 바로 열고, 지역 칸에서 고르면 창만 닫는다", async () => {
-  const root = await renderCard({ category: "보이스피싱" }, "L02");
-  await act(async () => button("변호사 찾기").props.onPress());
-  assert.deepEqual(opened, ["https://www.klaw.or.kr/search?location1=L02&category1=C03&category2=C0301"]);
-  await act(async () => pickBox("지역").props.onPress());
-  assert.deepEqual([sheet().open, sheet().kind], [true, "region"]);
-  await act(async () => sheet().onChoose("L15"));
-  assert.equal(store.data.region, "L15");
-  assert.equal(opened.length, 1);
+test("카드: 전화를 누르면 tel: 링크로 전화 앱을 열고, 홈페이지는 브라우저로 연다", async () => {
+  const root = await renderCard({ category: "교통사고" });
+  await act(async () => button("손해보험협회 과실비율 정보포털 전화 02-3702-8500").props.onPress());
+  assert.deepEqual(opened, ["tel:0237028500"]);
+  await act(async () => button("정부민원안내콜센터 홈페이지 열기").props.onPress());
+  assert.deepEqual(opened, ["tel:0237028500", "https://www.110.go.kr"]);
+  assert.deepEqual(alerts, []);
   await act(async () => root.unmount());
 });
 
-test("카드: 분야를 바꾸면 제목이 바뀌고 AI가 고른 이유를 숨긴다", async () => {
-  const root = await renderCard({ category: "전세사기", lawyer: AI });
-  assert.match(text(shown), /임대차 분야 변호사를 찾아보세요/);
-  assert.match(text(shown), /AI가 고른 이유:/);
-  await act(async () => pickBox("분야").props.onPress());
-  assert.deepEqual([sheet().kind, sheet().current, sheet().aiField], ["field", "C0108", "C0108"]);
-  await act(async () => sheet().onChoose("C0102"));
-  assert.match(text(shown), /부동산 분야 변호사를 찾아보세요/);
-  assert.doesNotMatch(text(shown), /AI가 고른 이유/);
-  assert.equal(opened.length, 0);
-  await act(async () => root.unmount());
-});
-
-test("카드: AI 내용이 없으면 이유·질문·자료를 숨기고, 기타는 지역만으로 찾는다", async () => {
+test("카드: AI 내용이 없으면 질문·자료를 숨기고, 기타는 공통 기관만 보인다", async () => {
   let root = await renderCard({ category: "기타" });
-  assert.match(text(shown), /내 지역 변호사를 찾아보세요/);
-  assert.match(text(shown), /분야를 고르면 목록을 좁힐 수 있어요\./);
-  assert.doesNotMatch(text(shown), /AI가 고른 이유/);
   assert.deepEqual(byName("AiList"), []);
-  assert.equal(pickBox("분야").props.value, "전체 분야");
-  assert.deepEqual(find((e) => e.props.label && e.props.secondary).map((e) => e.props.accessibilityLabel), [
+  assert.deepEqual(buttons().map((e) => e.props.accessibilityLabel), [
     "대한법률구조공단 전화 132",
-    "대한법률구조공단 사이트 열기",
+    "대한법률구조공단 홈페이지 열기",
+    "정부민원안내콜센터 전화 110",
+    "정부민원안내콜센터 홈페이지 열기",
   ]);
   await act(async () => root.unmount());
 
-  // 질문만 있으면 질문 묶음만, 긴급 번호는 기관 이름 없이 읽는다.
-  root = await renderCard({ category: "폭행", lawyer: { field: "C0301", questions: ["처벌은 어떻게 되나요?"], documents: [] } });
-  assert.deepEqual(byName("AiList").map((e) => e.props.title), ["변호사에게 물어볼 질문"]);
-  assert.ok(button("긴급 112"));
-  assert.equal(button("긴급 112").props.accessibilityLabel, "긴급 112");
-  assert.doesNotMatch(text(shown), /AI가 고른 이유/);
-  await act(async () => root.unmount());
-});
-
-test("카드: 큰 글씨에서는 분야·지역 칸을 위아래로 놓는다", async () => {
-  fontScale = 1.5;
-  const root = await renderCard({ category: "전세사기", lawyer: AI });
-  const row = find((e) => e.props.style?.flexDirection && byName("PickBox").every((b) => e.props.children?.includes?.(b)))[0];
-  assert.equal(row.props.style.flexDirection, "column");
-  assert.equal(pickBox("분야").props.big, true);
-  fontScale = 1;
+  // 질문만 있으면 질문 묶음만 보인다.
+  root = await renderCard({ category: "폭행", lawyer: { questions: ["처벌은 어떻게 되나요?"], documents: [] } });
+  assert.deepEqual(byName("AiList").map((e) => e.props.title), ["상담할 때 물어볼 질문"]);
+  assert.ok(button("경찰 신고 전화 112"));
   await act(async () => root.unmount());
 });
