@@ -151,8 +151,7 @@ def _is_ending(rest: str) -> bool:
     for i in range(len(rest) + 1):
         if not reachable[i]:
             continue
-        tail = rest[i:]
-        if not tail or (tail[0] in _ENDING_START and len(tail) <= _ENDING_MAX):
+        if i == len(rest) or (rest[i] in _ENDING_START and len(rest) - i <= _ENDING_MAX):
             return True
         for particle in _PARTICLES:
             if rest.startswith(particle, i):
@@ -169,10 +168,11 @@ _REP_FOUR = re.compile(r'1[568]\d{2}')
 # 가운뎃점 나열(1500·1600만 원, 제1588·1589조, 1592·1597년): 항목마다 0으로 시작하지 않는 숫자이고 커지는 차례이며, 나열 뒤에
 # '만·천·억 원'이나 '년'·'조'가 붙을 때. '원'·'명'만으로는 나열로 보지 않는다(1588·1234원은 번호). 1588·1234처럼 작아지면 나열이 아니다.
 _LIST_NUMBER = re.compile(r'[1-9]\d*')
-# 연락 문맥: 숫자 덩어리 바로 앞(공백·쌍점·'번호'·'은/는'만 사이에 옴)에 연락 낱말이 있으면(낱말 앞은 공백·문장 시작·구두점:
-# '합의문의 15000000원'의 '문의'는 연락 낱말이 아니다), 번호 모양 덩어리는 단위·나열 예외 없이 막는다.
-_CONTACT_BEFORE = re.compile(r'(?<!\w)(?:대표\s*전화|상담\s*전화|전화|문의처?|연락처?|콜\s*센터|고객\s*센터|대표\s*번호|상담\s*번호)'
-                             r'(?:\s*번호)?\s*(?:[은는:])?\s*$')
+# 연락 문맥: 숫자 덩어리 바로 앞(공백·쌍점·'번호'·'은/는'만 사이에 옴)에 연락 낱말이 있으면, 번호 모양 덩어리는 단위·나열 예외 없이
+# 막는다. '문의(처)'만 앞에 경계(공백·문장 시작·구두점)나 '상담·전화·고객·예약'을 요구하고('합의문의·판결문의·조문의·질문의
+# 15000000원'의 '문의'는 연락 낱말이 아니다), '전화·연락처·센터·번호'는 낱말 안에서도 찾는다('유선전화', '긴급연락처').
+_CONTACT_BEFORE = re.compile(r'(?:대표\s*전화|상담\s*전화|전화|(?<!\w)(?:(?:상담|전화|고객|예약)\s*)?문의처?|연락처?|콜\s*센터'
+                             r'|고객\s*센터|대표\s*번호|상담\s*번호)(?:\s*번호)?\s*(?:[은는:])?\s*$')
 
 
 def _unit_follows(unit: re.Pattern, after: str) -> bool:
