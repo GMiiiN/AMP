@@ -138,7 +138,7 @@ export type Draft = {
   questionMode?: QuestionMode;
   evidence: Evidence[];
   checks: boolean[];
-  /** 상황을 고치기 시작하기 전의 내용. 고치다가 원래대로 되돌리면 이때의 질문·답·결과를 되살린다. 새 답을 고르면 지운다(저장하면 초안째 비운다). */
+  /** 상황을 고치기 시작하기 전의 내용. 고친 내용으로 받은 새 질문·결과를 보기 전까지는 원래대로 되돌리면 이때의 질문·답·결과를 되살린다. 새 질문·결과를 보거나 새 답을 고르면 지운다(저장하면 초안째 비운다). */
   beforeEdit?: Omit<Draft, "beforeEdit">;
 };
 /** 질문과 결과를 요청하는 내용. 요청한 뒤 이 값이 바뀌었으면 늦게 온 응답은 쓰지 않는다. */
@@ -148,7 +148,7 @@ export const contentKey = (d: Draft) =>
     d.date,
     d.amount,
     d.description,
-    d.answers.map((answer, i) => [d.questions?.[i], answer]),
+    Array.from(d.answers, (answer, i) => [d.questions?.[i], answer?.trim() ? answer : "건너뜀"]),
   ]);
 const situationKey = (d: Draft) =>
   JSON.stringify([d.category, d.date, d.amount, d.description]);

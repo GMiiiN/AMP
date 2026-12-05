@@ -371,7 +371,7 @@ test("상황을 고쳐 새 질문을 받으면 앞서 열어 둔 질문 화면�
     await press(next);
   }
   assert.deepEqual(requests(), ["result"]);
-  assert.equal(pending[0].answers.filter(Boolean).length, 3, "세 답을 모두 넣어 요청한다");
+  assert.deepEqual(pending[0].answers, ["네", "네", "상황과 사실관계 정리"], "세 답을 모두 넣어 요청한다");
 });
 
 /** 결과 요청에 보낸 답. 서버는 빈 답("")은 200으로 받고 null 은 422로 거절한다. */
@@ -442,6 +442,18 @@ test("첫 질문에 직접 적었다 지우고 결과로 돌아가도 빈 답 �
   await back(2); // 질문 화면 → 수정 화면 → 결과 화면
   assert.deepEqual(requests(), ["result"]);
   assert.equal(pending[0].answers[0], "건너뜀");
+});
+
+test("공백뿐인 답은 결과 카드에도 건너뜀으로 보인다", async () => {
+  await openResult();
+  await replyAll();
+  await press("내용 수정하기");
+  await press("추가 질문으로");
+  await type("직접 설명하기 (선택)", " ");
+  await back(2);
+  await replyAll();
+  assert.equal(pending.length, 0);
+  assert.match(shownText(), /월급\?\s+건너뜀\s+둘째 질문\?/);
 });
 
 test("한 글자 넣었다 지워 원래대로 돌아오면 받은 결과와 질문을 그대로 쓰고 다시 요청하지 않는다", async () => {
@@ -556,4 +568,74 @@ for (const [name, change] of Object.entries(unchangedSituation)) {
     assert.deepEqual(requests(), []);
     assert.ok(app.data.draft.questions);
   });
+  test(`고친 내용의 결과가 다른 화면에 있는 동안 도착하고 돌아와 본 뒤 ${name}만 하면 그 결과를 그대로 쓴다`, async () => {
+    await openResult();
+    await replyAll();
+    await press("내용 수정하기");
+    await editAmount("30000");
+    await back(); // 결과 요청
+    await press("내용 수정하기"); // 응답 전에 다시 수정 화면으로
+    await replyAll(); // 수정 화면에 있는 동안 결과 도착
+    await back(); // 받은 결과를 본다
+    const received = summary(sent.at(-1));
+    assert.ok(shownText().includes(received));
+    requests();
+    await press("내용 수정하기");
+    await change();
+    await back();
+    assert.ok(shownText().includes(received));
+    assert.deepEqual(requests(), []);
+  });
+  test(`고친 내용의 질문이 다른 화면에 있는 동안 도착하고 돌아와 본 뒤 ${name}만 하면 그 질문을 그대로 쓴다`, async () => {
+    await openResult();
+    await replyAll();
+    await press("내용 수정하기");
+    await editAmount("30000");
+    await press("추가 질문으로"); // 질문 요청
+    await back(); // 응답 전에 수정 화면으로
+    await replyAll(); // 수정 화면에 있는 동안 질문 도착
+    await press("추가 질문으로"); // 받은 질문을 본다
+    await back();
+    requests();
+    await change();
+    await press("추가 질문으로");
+    assert.deepEqual(requests(), []);
+    assert.ok(app.data.draft.questions);
+  });
 }
+
+test("고친 내용의 결과를 보기 전에는 첨부를 바꿔도 원래대로 되돌리면 받은 결과를 그대로 쓴다", async () => {
+  await openResult();
+  await replyAll();
+  const old = summary(sent.at(-1));
+  await press("내용 수정하기");
+  await editAmount("30000");
+  await back(); // 결과 요청
+  await press("내용 수정하기");
+  await replyAll(); // 수정 화면에 있는 동안 결과 도착
+  requests();
+  await press("사진 · 문서 · 녹음 파일 선택");
+  await editAmount("20000");
+  await back();
+  assert.ok(shownText().includes(old));
+  assert.equal(app.data.draft.evidence.length, 1);
+  assert.deepEqual(requests(), []);
+});
+
+test("빈 답으로 보낸 결과 요청은 그 사이 건너뛰기를 눌러도 같은 요청이라 응답을 그대로 쓴다", async () => {
+  await openResult();
+  await replyAll();
+  await press("내용 수정하기");
+  await press("추가 질문으로"); // 같은 내용, 질문·답 그대로
+  await type("직접 설명하기 (선택)", "x");
+  await type("직접 설명하기 (선택)", "");
+  requests();
+  await back(2); // 결과 요청(첫 답은 건너뜀으로)
+  await press("내용 수정하기");
+  await press("추가 질문으로");
+  await press("건너뛰기"); // 첫 답을 명시적으로 건너뜀
+  await replyAll(); // 질문 화면에 있는 동안 결과 도착
+  await back(2);
+  assert.match(shownText(), /<임금체불\|2026-01-01\|20000\|월급\|건너뜀,네,상황과 사실관계 정리>/);
+  assert.deepEqual(requests(), ["result"]);
+});
