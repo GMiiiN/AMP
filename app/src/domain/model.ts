@@ -98,13 +98,11 @@ export type ConsultationResult = {
   searchSuggestionsHtml?: string | null;
   /** 사건 기록에 저장하면서 웹 출처·Search Suggestions 를 뺐음 */
   webSourcesOmitted?: boolean;
-  /** 도움받을 곳 카드에 쓰는 AI 작성 내용. AI 답변이 없으면 없고, 앱이 상담 분야의 기본값을 쓴다. */
+  /** 도움받을 곳 카드에 쓰는 AI 작성 내용. AI 답변이 없으면 없고, 카드는 기관만 보여 준다. */
   lawyer?: LawyerGuide;
 };
-/** AI가 고른 '나의 변호사' 분야(코드)와 그 이유, 변호사에게 물어볼 질문, 챙겨 갈 자료. */
+/** 상담할 때 물어볼 질문과 챙겨 갈 자료(AI 작성). 서버 응답의 분야(field)·이유(reason)는 앱에서 쓰지 않는다. */
 export type LawyerGuide = {
-  field?: string;
-  reason?: string;
   questions: string[];
   documents: string[];
 };
@@ -212,8 +210,6 @@ export type AppData = {
   profile: Profile | null;
   draft: Draft;
   cases: CaseRecord[];
-  /** 변호사 찾기에서 고른 지역 코드. 다음 상담에도 쓰고, 사건 기록에는 넣지 않는다. */
-  region?: string;
 };
 export const todoLabels = [
   "날짜와 사실관계 정리하기",
