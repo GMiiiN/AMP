@@ -37,8 +37,8 @@ export function requestBody(draft: Draft) {
     date: draft.date,
     amount: draft.amount,
     description: draft.description,
-    // 건너뛴 칸이 있어도 null 대신 빈 답("")을 보낸다. 서버는 null 을 받지 않는다(422).
-    answers: Array.from(draft.answers, (answer) => answer ?? ""),
+    // 비었거나 공백뿐인 답은 결과 카드처럼 "건너뜀"으로 보낸다(null 은 서버가 422로 거절한다).
+    answers: Array.from(draft.answers, (answer) => (answer?.trim() ? answer : "건너뜀")),
     // 생성 질문은 서버가 기억하지 않으므로, 받은 질문을 함께 보내 답과 짝짓게 한다.
     ...(draft.questions?.length === 3 ? { questions: draft.questions } : {}),
   };

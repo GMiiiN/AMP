@@ -227,9 +227,12 @@ export function Questions() {
     // 이미 받은 질문이 있으면 다시 요청하지 않는다(뒤로 갔다 와도 질문·답 유지).
     // 다른 화면 뒤에 있는 동안에도 요청하지 않는다. 상황을 고쳤으면 이 화면으로 돌아왔을 때 한 번 받는다.
     if (!focused || loaded || invalid) return;
+    // 이 화면을 보는 동안 받은 질문이면 지금 내용이 새 편집 기준이 된다. 떠난 뒤에 왔으면 기준을 그대로 둔다.
+    let left = false;
     consultationService
       .getQuestions(d)
       .then((q) => {
+        const seen = !left;
         update((a) =>
           contentKey(a.draft) === contentKey(d)
             ? {
@@ -238,6 +241,7 @@ export function Questions() {
                   ...a.draft,
                   questions: q.questions,
                   questionMode: q.mode,
+                  ...(seen && { beforeEdit: undefined }),
                 },
               }
             : a,
@@ -251,6 +255,9 @@ export function Questions() {
           ),
         ),
       );
+    return () => {
+      left = true;
+    };
   }, [focused, loaded, invalid, retry]);
   function answer(value: string) {
     // 답한 질문에 머문다(앞서 더 뒤의 질문에 있던 화면이 답하자마자 넘어가지 않게).
@@ -407,15 +414,18 @@ export function Result() {
     // 받은 결과가 남아 있으면 다시 요청하지 않는다. 상황·답을 고치면 결과가 지워져 새로 받는다.
     // 다른 화면 뒤에 있는 동안에는 요청하지 않고, 이 화면으로 돌아왔을 때 한 번 받는다.
     if (!focused || result || error || invalid) return;
+    // 이 화면을 보는 동안 받은 결과면 지금 내용이 새 편집 기준이 된다. 떠난 뒤에 왔으면 기준을 그대로 둔다.
+    let left = false;
     consultationService
       .getResult(d)
-      .then((r) =>
+      .then((r) => {
+        const seen = !left;
         update((a) =>
           contentKey(a.draft) === key
-            ? { ...a, draft: { ...a.draft, result: r } }
+            ? { ...a, draft: { ...a.draft, result: r, ...(seen && { beforeEdit: undefined }) } }
             : a,
-        ),
-      )
+        );
+      })
       .catch((e) =>
         setErrors((all) => ({
           ...all,
@@ -425,6 +435,9 @@ export function Result() {
           ),
         })),
       );
+    return () => {
+      left = true;
+    };
   }, [focused, result, error, invalid, key]);
   return (
     <Screen

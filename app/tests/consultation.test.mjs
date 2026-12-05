@@ -24,6 +24,9 @@ const replaced = {
   react: React,
   "react/jsx-runtime": require("react/jsx-runtime"),
   "@react-native-async-storage/async-storage": { __esModule: true, default: { removeItem: async () => {} } },
+  "expo-document-picker": {
+    getDocumentAsync: async () => ({ canceled: false, assets: [{ name: "계약서.pdf", size: 1024, mimeType: "application/pdf" }] }),
+  },
   "expo-router": {
     useIsFocused: () => React.useContext(Focused),
     router: {
@@ -371,9 +374,8 @@ test("상황을 고쳐 새 질문을 받으면 앞서 열어 둔 질문 화면�
   assert.equal(pending[0].answers.filter(Boolean).length, 3, "세 답을 모두 넣어 요청한다");
 });
 
-/** 결과 요청마다 답이 앞에서부터 빈칸 없이 들어갔는지(건너뛴 칸이 null·빈 답으로 나가면 서버가 422로 거절한다) */
-const resultAnswersHaveNoGaps = () =>
-  sent.filter((r) => r.kind === "result").every((r) => r.answers.every((answer) => typeof answer === "string" && answer.trim()));
+/** 결과 요청에 보낸 답. 서버는 빈 답("")은 200으로 받고 null 은 422로 거절한다. */
+const resultAnswers = () => sent.filter((r) => r.kind === "result").map((r) => r.answers);
 // 테스트 서버의 질문은 설명으로만 만들므로 금액을 고치면 같은 질문을 다시 받는다(분야별 고정 질문과 같은 경우).
 const editAmount = (amount) => type("관련 금액 (선택 · 원)", amount);
 async function answerThree() {
@@ -400,8 +402,8 @@ test("같은 질문을 다시 받아도 앞서 열어 둔 질문 화면은 첫 �
   await act(async () => answerButton().onPress());
   await back(2); // → 첫 수정 화면 → R1
   await replyAll();
-  assert.ok(resultAnswersHaveNoGaps(), JSON.stringify(sent.filter((r) => r.kind === "result").map((r) => r.answers)));
-  assert.match(shownText(), /<임금체불|2026-01-01|40000|월급|네>/);
+  assert.deepEqual(resultAnswers().at(-1), ["네"], "앞 칸이 빈 답으로 나가지 않는다");
+  assert.match(shownText(), /<임금체불\|2026-01-01\|40000\|월급\|네>/);
 });
 
 test("같은 질문을 다시 받아도 앞서 열어 둔 질문 화면은 첫 빈 질문을 보여 주고, 빈칸 있는 답으로 결과를 요청하지 않는다 (b)", async () => {
@@ -421,12 +423,25 @@ test("같은 질문을 다시 받아도 앞서 열어 둔 질문 화면은 첫 �
   await act(async () => answerButton().onPress());
   await back(2); // → 첫 수정 화면 → 첫 결과
   await replyAll();
-  assert.ok(resultAnswersHaveNoGaps(), JSON.stringify(sent.filter((r) => r.kind === "result").map((r) => r.answers)));
+  assert.deepEqual(resultAnswers().at(-1), ["네"], "앞 칸이 빈 답으로 나가지 않는다");
 });
 
-test("빈칸이 있는 답도 서버에는 null 대신 빈 답으로 보낸다", () => {
-  const body = requestBody({ category: "임금체불", date: "2026-01-01", amount: "", description: "월급", answers: [, , "네"], evidence: [], checks: [] });
-  assert.deepEqual(body.answers, ["", "", "네"]);
+test("빈칸이나 공백뿐인 답은 결과 카드와 같이 건너뜀으로 보낸다", () => {
+  const body = requestBody({ category: "임금체불", date: "2026-01-01", amount: "", description: "월급", answers: [, "", " ", "네"], evidence: [], checks: [] });
+  assert.deepEqual(body.answers, ["건너뜀", "건너뜀", "건너뜀", "네"]);
+});
+
+test("첫 질문에 직접 적었다 지우고 결과로 돌아가도 빈 답 대신 건너뜀으로 결과를 요청한다", async () => {
+  await openResult();
+  await replyAll();
+  await press("내용 수정하기");
+  await press("추가 질문으로"); // 같은 내용, 질문·답 그대로
+  await type("직접 설명하기 (선택)", "x");
+  await type("직접 설명하기 (선택)", "");
+  requests();
+  await back(2); // 질문 화면 → 수정 화면 → 결과 화면
+  assert.deepEqual(requests(), ["result"]);
+  assert.equal(pending[0].answers[0], "건너뜀");
 });
 
 test("한 글자 넣었다 지워 원래대로 돌아오면 받은 결과와 질문을 그대로 쓰고 다시 요청하지 않는다", async () => {
@@ -494,3 +509,51 @@ test("답을 고르지 않고 넘어가려 하면 안내만 하고, 다시 불�
   assert.match(shownText(), /답변을 선택하거나 건너뛰기를 눌러 주세요/);
   assert.equal(find("질문 다시 불러오기"), undefined);
 });
+
+const unchangedSituation = {
+  "파일을 첨부했다 지우기": async () => {
+    await press("사진 · 문서 · 녹음 파일 선택");
+    assert.ok(app.data.draft.evidence.length === 1);
+    await press("계약서.pdf 삭제");
+  },
+  "같은 분야 다시 누르기": () => press("임금체불"),
+  "한 글자 넣었다 지우기": async () => {
+    await type(DESCRIPTION, "월급x");
+    await type(DESCRIPTION, "월급");
+  },
+  "다른 금액으로 고쳤다 되돌리기": async () => {
+    await editAmount("40000");
+    await editAmount("30000");
+  },
+};
+for (const [name, change] of Object.entries(unchangedSituation)) {
+  test(`고친 내용으로 결과를 받은 뒤 ${name}만 하면 그 결과를 그대로 쓰고 다시 요청하지 않는다`, async () => {
+    await openResult();
+    await replyAll();
+    await press("내용 수정하기");
+    await editAmount("30000");
+    await back();
+    await replyAll(); // 결과 화면을 보는 동안 새 결과가 온다
+    const received = summary(sent.at(-1));
+    requests();
+    await press("내용 수정하기");
+    await change();
+    await back();
+    assert.ok(shownText().includes(received));
+    assert.deepEqual(requests(), []);
+  });
+  test(`고친 내용으로 질문을 받은 뒤 ${name}만 하면 그 질문을 그대로 쓰고 다시 요청하지 않는다`, async () => {
+    await openResult();
+    await replyAll();
+    await press("내용 수정하기");
+    await editAmount("30000");
+    await press("추가 질문으로");
+    await replyAll(); // 질문 화면을 보는 동안 새 질문이 온다
+    await back();
+    requests();
+    await change();
+    await press("추가 질문으로");
+    assert.deepEqual(requests(), []);
+    assert.ok(app.data.draft.questions);
+  });
+}

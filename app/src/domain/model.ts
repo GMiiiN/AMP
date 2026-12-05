@@ -160,6 +160,8 @@ export function editDraft(draft: Draft, change: Partial<Draft>): Draft {
   const { beforeEdit, ...current } = draft;
   const base = beforeEdit ?? current;
   const next = { ...current, ...change };
+  // 상황이 그대로인 변경(첨부, 같은 값 다시 넣기)은 아무것도 비우지 않는다.
+  if (situationKey(next) === situationKey(current)) return { ...draft, ...change };
   if (situationKey(next) === situationKey(base))
     return beforeEdit
       ? {
