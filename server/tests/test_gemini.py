@@ -176,6 +176,34 @@ class LawyerGuideTests(unittest.TestCase):
              '02−123−4567', '02‑123‑4567'],
             ['1588명 피해자 명단', '2026가단12345 판결문', '보증금 3000만원 계약서'])
 
+    def test_digit_spans_judged_as_a_whole(self):
+        # 숫자 덩어리 전체가 날짜일 때만 날짜로 보고, 금액은 덩어리 바로 뒤가 단위 낱말 전체일 때만 본다.
+        self.assert_filtered(
+            ['상담하려면 1588-1234만 누르세요', '1588-1234 만기', '1600-1234 억울한', '15881234 원하시면 연락하세요',
+             '상담 전화 010-1234-2024. 1. 5. 상담 기록', '당일 연락처 2024.01.01010-1234-5678', '2024. 3. 02-1234-5678',
+             '2024-01-02-123-4567', '02(1234)5678', '0101234-5678', '+82-1012345678', '상담 010-1234-5678 20000원',
+             '010 1234 5678원', '0505-123-4567 상담', '070-1234-5678 문의'],
+            ['계약일 2024.01.01 15000000원 보증금 계약서', '계약기간 2024.01.01-2025.01.01', '2026-01-01 20000원 송금 내역',
+             '손해액 1500-2000만 원 견적서', '1998-2003 재직 증명서', '사건번호 2026가단12345 판결문', '민법 제750조 손해배상',
+             '우편번호 06236 주소 확인', '1,500,000원 이체 내역', '1588명 피해자 명단', '채권최고액', '최고장 사본',
+             '2024-01-01 10:30 통화 기록', '2024.01.01. 14:00 계약 체결', '2024.01.01 - 2025.01.01 계약기간',
+             '보증금 20000원을 보냈나요?'])
+
+    def test_date_step_needed(self):
+        # 날짜 단계가 없으면 날짜 범위의 숫자열(2024010120250101)이 010 번호 모양이 되어 버려진다.
+        from app.schemas import _clean
+        for text in ('계약기간 2024.01.01-2025.01.01', '2024.01.01 2024.10.11 내용증명'):
+            with self.subTest(text=text):
+                self.assertEqual(_clean(text, 100), text)
+
+    def test_nfd_lawyer_word_dropped(self):
+        import unicodedata
+        self.assert_filtered([unicodedata.normalize('NFD', '홍길동 변호사'), unicodedata.normalize('NFD', 'OO 법률사무실')], [])
+
+    def test_ro_pum_only_when_word_ends(self):
+        self.assert_filtered(['로 펌 상담 내역', 'OO로펌 견적서', 'OO 로 펌'],
+                             ['배수로 펌프 수리 견적서', '누수로 펌프', '관리사무소로 펌프실'])
+
     def test_lawyer_and_office_words_dropped(self):
         self.assert_filtered(
             ['담당 변호인 홍길동에게 상담을 요청하세요', '홍길동 변호인에게 상담하세요', '국선변호인 선정 결정문', '김앤장 법률 사무소 연락처',
@@ -184,7 +212,7 @@ class LawyerGuideTests(unittest.TestCase):
 
     def test_prompt_forbids_lawyer_and_office_words(self):
         from app.services.gemini import ANSWER_PROMPT
-        for word in ('"변호사"', '"변호인"', '"법률사무소"', '"법무법인"', '"로펌"', '상담에서 물어볼 질문'):
+        for word in ('"변호사"', '"변호인"', '"법률사무소"', '"법률사무실"', '"법무법인"', '"로펌"', '상담에서 물어볼 질문'):
             self.assertIn(word, ANSWER_PROMPT)
 
     def test_promotional_words_only_in_ad_form(self):
