@@ -345,3 +345,86 @@ test("분야 화면으로 돌아가 다른 분야를 고르면 질문과 결과�
   assert.deepEqual(requests(), ["questions", "result"]);
   assert.match(shownText(), /<교통사고/);
 });
+
+// ---------- PR #12 검토 지적 ----------
+const answerButton = () => [...elements(shown)].find((p) => p.accessibilityRole === "radio");
+
+test("상황을 고쳐 새 질문을 받으면 앞서 열어 둔 질문 화면도 첫 질문부터 보여 준다", async () => {
+  await openResult();
+  await replyAll();
+  await press("내용 수정하기");
+  await type(DESCRIPTION, "새 내용");
+  await press("추가 질문으로");
+  await replyAll();
+  // 새로 쌓인 질문 화면 → 수정 화면 → 결과 화면 → 처음 질문 화면
+  await back(3);
+  await replyAll();
+  assert.match(shownText(), /새 내용\?/);
+  assert.ok(find("다음 질문"), "셋째 질문이 아니라 첫 질문이다");
+  requests();
+  for (const next of ["다음 질문", "다음 질문", "정리 결과 보기"]) {
+    await act(async () => answerButton().onPress());
+    await press(next);
+  }
+  assert.deepEqual(requests(), ["result"]);
+  assert.equal(pending[0].answers.filter(Boolean).length, 3, "세 답을 모두 넣어 요청한다");
+});
+
+test("질문이 그대로여도 답이 비었으면 결과를 요청하지 않고 첫 빈 질문으로 보낸다", async () => {
+  await openResult();
+  await replyAll();
+  await press("내용 수정하기");
+  // 테스트 서버의 질문은 설명으로만 만들므로 금액을 고치면 같은 질문을 다시 받는다(분야별 고정 질문과 같은 경우).
+  await type("관련 금액 (선택 · 원)", "30000");
+  await press("추가 질문으로");
+  await replyAll();
+  await back(3);
+  await replyAll();
+  requests();
+  assert.ok(find("정리 결과 보기"), "앞서 열어 둔 질문 화면은 셋째 질문에 있다");
+  await act(async () => answerButton().onPress());
+  await press("정리 결과 보기");
+  assert.deepEqual(requests(), []);
+  assert.ok(find("다음 질문"), "첫 질문으로 돌아간다");
+  assert.match(shownText(), /답하지 않은 질문이 있어요/);
+});
+
+test("한 글자 넣었다 지워 원래대로 돌아오면 받은 결과와 질문을 그대로 쓰고 다시 요청하지 않는다", async () => {
+  await openResult();
+  await replyAll();
+  const old = summary(sent.at(-1));
+  requests();
+  await press("내용 수정하기");
+  await type(DESCRIPTION, "월급x");
+  await type(DESCRIPTION, "월급");
+  await back();
+  assert.ok(shownText().includes(old));
+  assert.equal(find("내 사건으로 저장").disabled, false);
+  await back();
+  assert.ok(find("정리 결과 보기"), "답도 남아 있다");
+  assert.deepEqual(requests(), []);
+});
+
+for (const [name, edit] of Object.entries({
+  "설명을 비우고": () => type(DESCRIPTION, ""),
+  '날짜를 "2026"만 쓰고': () => type("발생일", "2026"),
+}))
+  test(`${name} 돌아오면 결과·질문을 요청하지 않고 내용을 고치도록 안내한다`, async () => {
+    await openResult();
+    await replyAll();
+    requests();
+    await press("내용 수정하기");
+    await edit();
+    await back();
+    assert.match(shownText(), /내용 수정하기.*고쳐 주세요/);
+    assert.doesNotMatch(shownText(), /재시도/);
+    await back();
+    assert.match(shownText(), /이전.*고쳐 주세요/);
+    assert.deepEqual(requests(), []);
+  });
+
+test("질문을 기다리는 동안에는 직접 설명하기 입력란을 쓸 수 없다", async () => {
+  assert.equal(find("직접 설명하기 (선택)").editable, false);
+  await replyAll();
+  assert.equal(find("직접 설명하기 (선택)").editable, true);
+});

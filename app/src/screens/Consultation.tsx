@@ -211,20 +211,25 @@ export function Situation() {
 export function Questions() {
   const { data, update } = useApp(),
     focused = useIsFocused(),
-    [index, setIndex] = useState(0),
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
   const d = data.draft;
   const list = d.questions?.length === 3 ? d.questions : [];
   const loaded = list.length > 0;
+  // 상황을 고치면 같은 질문 화면이 스택에 여러 개 남을 수 있다. 질문 목록이 바뀌면 어느 화면이든 첫 질문부터 보여 준다.
+  const listKey = JSON.stringify(list),
+    [position, setPosition] = useState({ listKey, index: 0 }),
+    index = position.listKey === listKey ? position.index : 0,
+    setIndex = (i: number) => setPosition({ listKey, index: i });
+  // 상황 입력 화면에서 검사를 통과하지 못하는 내용으로 고치고 돌아왔으면 요청하지 않는다.
+  const invalid = validateDraft(d);
   useEffect(() => {
     // 이미 받은 질문이 있으면 다시 요청하지 않는다(뒤로 갔다 와도 질문·답 유지).
     // 다른 화면 뒤에 있는 동안에도 요청하지 않는다. 상황을 고쳤으면 이 화면으로 돌아왔을 때 한 번 받는다.
-    if (!focused || loaded) return;
+    if (!focused || loaded || invalid) return;
     consultationService
       .getQuestions(d)
       .then((q) => {
-        setIndex(0);
         update((a) =>
           contentKey(a.draft) === contentKey(d)
             ? {
@@ -233,6 +238,7 @@ export function Questions() {
                   ...a.draft,
                   questions: q.questions,
                   questionMode: q.mode,
+                  beforeEdit: undefined,
                 },
               }
             : a,
@@ -246,7 +252,7 @@ export function Questions() {
           ),
         ),
       );
-  }, [focused, loaded, retry]);
+  }, [focused, loaded, invalid, retry]);
   function answer(value: string) {
     update((a) => {
       // 질문이 오기 전에는 답할 수 없고, 같은 답을 다시 눌러도 결과를 새로 받지 않는다.
@@ -262,9 +268,20 @@ export function Questions() {
       setError("답변을 선택하거나 건너뛰기를 눌러 주세요.");
       return;
     }
+    if (index < 2) {
+      setError("");
+      setIndex(index + 1);
+      return;
+    }
+    // 결과는 세 답을 모두 넣어 요청한다. 앞 질문에 답이 비어 있으면 그 질문으로 보낸다.
+    const empty = [0, 1].find((i) => !d.answers[i]?.trim());
+    if (empty !== undefined) {
+      setIndex(empty);
+      setError("답하지 않은 질문이 있어요. 답변을 선택하거나 건너뛰기를 눌러 주세요.");
+      return;
+    }
     setError("");
-    if (index < 2) setIndex(index + 1);
-    else router.push("/result");
+    router.push("/result");
   }
   const choices =
     index === 2
@@ -322,7 +339,11 @@ export function Questions() {
         />
       </View>
       {!loaded ? (
-        error ? null : (
+        invalid ? (
+          <Text accessibilityRole="alert" style={s.error}>
+            {invalid} &quot;이전&quot;을 눌러 상황을 고쳐 주세요.
+          </Text>
+        ) : error ? null : (
           <View style={{ gap: 8, marginBottom: 24 }}>
             <ActivityIndicator />
             {usesApi ? (
@@ -359,6 +380,7 @@ export function Questions() {
         label="직접 설명하기 (선택)"
         value={choices.includes(d.answers[index]) ? "" : d.answers[index] || ""}
         onChangeText={answer}
+        editable={loaded}
         placeholder="보기로 답하기 어렵다면 직접 적어 주세요"
         multiline
         maxLength={1000}
@@ -387,17 +409,19 @@ export function Result() {
   const d = data.draft,
     result = d.result,
     key = contentKey(d),
-    error = !result && errors[key];
+    error = !result && errors[key],
+    // 상황 입력 화면에서 검사를 통과하지 못하는 내용으로 고치고 돌아왔으면 요청하지 않고 고치도록 안내한다.
+    invalid = !result && validateDraft(d);
   useEffect(() => {
     // 받은 결과가 남아 있으면 다시 요청하지 않는다. 상황·답을 고치면 결과가 지워져 새로 받는다.
     // 다른 화면 뒤에 있는 동안에는 요청하지 않고, 이 화면으로 돌아왔을 때 한 번 받는다.
-    if (!focused || result || error) return;
+    if (!focused || result || error || invalid) return;
     consultationService
       .getResult(d)
       .then((r) =>
         update((a) =>
           contentKey(a.draft) === key
-            ? { ...a, draft: { ...a.draft, result: r } }
+            ? { ...a, draft: { ...a.draft, result: r, beforeEdit: undefined } }
             : a,
         ),
       )
@@ -410,7 +434,7 @@ export function Result() {
           ),
         })),
       );
-  }, [focused, result, error, key]);
+  }, [focused, result, error, invalid, key]);
   return (
     <Screen
       footer={
@@ -442,7 +466,11 @@ export function Result() {
             ? "판례 검색 결과를 제공합니다. AI 분석은 포함되지 않습니다."
             : "현재는 입력 내용을 정리하는 데모 모드입니다."}
       </Notice>
-      {error ? (
+      {invalid ? (
+        <Text accessibilityRole="alert" style={s.error}>
+          {invalid} &quot;내용 수정하기&quot;를 눌러 고쳐 주세요.
+        </Text>
+      ) : error ? (
         <>
           <Text style={s.error}>{error}</Text>
           <Button label="불러오기 재시도" onPress={() => setErrors({})} />
