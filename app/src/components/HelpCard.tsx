@@ -72,12 +72,9 @@ function AiList({
 }) {
   return (
     <View style={[{ gap: 6 }, spaced && { marginTop: 6 }]}>
-      <View style={s.row}>
-        <Text accessibilityRole="header" style={[s.label, { flex: 1 }]}>
-          {title}
-        </Text>
-        <Text style={s.badge}>AI 작성</Text>
-      </View>
+      <Text accessibilityRole="header" style={s.label}>
+        {title}
+      </Text>
       {items.map((item, i) => (
         <View
           key={`${i}-${item}`}
