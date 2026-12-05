@@ -100,8 +100,10 @@ class ConsultationResult(BaseModel):
 
 # 이유·질문·자료에서 버리는 문장. 프롬프트가 이 항목들에 아래 낱말을 쓰지 말라고 하므로, 들어간 항목은 모두 버린다
 # ('김 변호사', '담당 변호인 홍길동', 'OO 법률사무소'처럼 이름을 붙이는 우회를 막는다). '관리사무소'는 막지 않는다.
-# 띄어 쓴 '로 펌' 뒤에 낱말이 이어지면('배수로 펌프') 막지 않는다.
-_LAWYER_WORDS = re.compile(r'변호[사인]|법률\s*사무[소실]|법무\s*법인|로펌|로\s+펌(?![가-힣])')
+# 띄어 쓴 '로 펌'은 '펌프'('배수로 펌프', '관리사무소로 펌프실')만 막지 않는다.
+_LAWYER_WORDS = re.compile(r'변호[사인]|법률\s*사무[소실]|법무\s*법인|로펌|로\s+펌(?!프)')
+# 이메일 주소도 연락처로 보고 버린다.
+_EMAIL = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
 # 광고성 표현. '최고'·'우수'는 광고 꼴만 막고 '최고장'·'채권최고액'·'최고 형량'·'우수관' 같은 말은 허용한다.
 _BANNED = re.compile(
     r'추천|최고의|최고\s*(?:예요|에요|입니다|이다|다\b|로\s*꼽|수준|실력|전문)|업계\s*최고'
@@ -113,20 +115,26 @@ _BANNED = re.compile(
 _DASHES = str.maketrans({c: '-' for c in '\u2010\u2011\u2012\u2013\u2014\u2212\ufe63\uff0d'})
 # 숫자 덩어리: 숫자와 그 사이의 구분자(하이픈·점·슬래시·공백·괄호·쌍점)로 이어진 부분. 앞의 '+'·'('도 함께 잡는다.
 _SPAN = re.compile(r'(?:\+\s*)?\(?\d(?:[\s\-/.():]*\d)*')
-# 완전한 날짜(2024.01.01, 2024-1-1, 2024. 1. 1.)와 날짜+시각, 날짜 범위. 덩어리 전체가 이 모양일 때만 날짜로 본다
-# (앞뒤가 숫자로 이어지면 날짜가 아니다).
+# 완전한 날짜(2024.01.01, 2024-1-1, 2024. 1. 1.)와 날짜+시각·시각 범위(괄호 가능), 날짜 범위, 시각과 시각 범위
+# (15:00-18:00). 덩어리 전체가 이 모양일 때만 날짜로 본다(앞뒤가 숫자로 이어지면 날짜가 아니다).
 _DATE = r'(?:19|20)\d{2}\s*[./-]\s*(?:0?[1-9]|1[0-2])\s*[./-]\s*(?:0?[1-9]|[12]\d|3[01])\.?'
-_STAMP = rf'{_DATE}(?:\s+\d{{1,2}}:\d{{2}}(?::\d{{2}})?)?'
-_FULL_DATE = re.compile(rf'{_STAMP}(?:(?:\s*-\s*|\s+){_STAMP})?')
+_TIMES = r'\d{1,2}:\d{2}(?::\d{2})?(?:\s*-\s*\d{1,2}:\d{2}(?::\d{2})?)?'
+_STAMP = rf'{_DATE}(?:\s+{_TIMES}|\s*\({_TIMES}\))?'
+_FULL_DATE = re.compile(rf'{_STAMP}(?:(?:\s*-\s*|\s+){_STAMP})?|{_TIMES}')
 # 금액: 덩어리가 숫자 하나(앞에 날짜가 있어도 됨)이고 바로 뒤가 단위 낱말 전체일 때('원하시면'·'원본'·'만기'는 아님).
 # 범위(1500-2000)는 '만·천·억 원'이 붙을 때만 금액으로 본다(1588-1234원은 번호).
 _AMOUNT = re.compile(rf'(?:{_STAMP}\s+)?(\d+)|(\d+[-/]\d+)')
-_PARTICLE = r'(?:을|를|이|은|의|에|도|씩|으로)?(?![가-힣])'
+# 단위 뒤에 올 수 있는 조사·어미('원과', '원까지', '원이에요', '원짜리'). 그 밖의 글자가 이어지면 단위가 아니다.
+_PARTICLE = (r'(?:을|를|이|가|은|는|의|에|도|씩|으로|과|와|만|까지|부터|에서|보다|이나|나|인데|인|이고|이며'
+             r'|이에요|예요|입니다|이다|짜리|정도|가량|쯤)?(?![가-힣])')
 _UNIT = re.compile(rf'\s*(?:(?:[만천억]\s*)?원|명){_PARTICLE}')
 _BIG_UNIT = re.compile(rf'\s*[만천억]\s*원{_PARTICLE}')
-# 구분자를 지운 숫자열에서 찾는 번호 모양: 유효한 0 앞자리 + 자릿수(02 9자리, 지역·휴대폰·070·080 10자리, 050X 11자리 이상),
-# 15·16·18 로 시작하는 8자리 대표번호. 19xx 는 연도 범위(1998-2003)와 겹쳐 넣지 않는다.
-_PHONE_DIGITS = re.compile(r'0(?:2\d{7}|[3-6][1-5]\d{7}|1[016-9]\d{7}|50\d{8}|[78]0\d{7})|1[568]\d{6}')
+# 0 앞자리 번호: 숫자 묶음이 시작하는 자리부터 구분자를 지우고 이어 붙인 숫자열이 이 모양으로 시작하면 번호로 본다
+# (유효한 0 앞자리 + 자릿수: 02 9자리, 지역·휴대폰·060·070·080 10자리, 050X 11자리 이상).
+_ZERO_PHONE = re.compile(r'0(?:2\d{7}|[3-6][1-5]\d{7}|1[016-9]\d{7}|50\d{8}|[678]0\d{7})')
+# 15·16·18 대표번호: 8자리 한 묶음, 또는 4자리 묶음 바로 뒤의 4자리 묶음. 19xx 는 연도 범위(1998-2003)와 겹쳐 넣지 않는다.
+_REP_EIGHT = re.compile(r'1[568]\d{6}')
+_REP_FOUR = re.compile(r'1[568]\d{2}')
 
 
 def _is_amount(span: str, after: str) -> bool:
@@ -134,11 +142,21 @@ def _is_amount(span: str, after: str) -> bool:
     return bool(match and (_UNIT if match.group(1) else _BIG_UNIT).match(after))
 
 
-def _span_digits(span: str) -> str:
-    digits = re.sub(r'\D', '', span)
-    if span.startswith('+') and digits.startswith('82'):  # +82 는 0 으로 바꾼다
-        digits = digits[2:] if digits[2:].startswith('0') else '0' + digits[2:]
-    return digits
+def _digit_groups(span: str) -> list[str]:
+    groups = re.findall(r'\d+', span)
+    if span.startswith('+') and groups[0].startswith('82'):  # +82 는 0 으로 바꾼다
+        rest = groups[0][2:]
+        groups[0] = rest if rest.startswith('0') else '0' + rest
+    return groups
+
+
+def _is_phone(groups: list[str]) -> bool:
+    for i, group in enumerate(groups):
+        if _ZERO_PHONE.match(''.join(groups[i:])) or _REP_EIGHT.fullmatch(group):
+            return True
+        if _REP_FOUR.fullmatch(group) and len(groups) > i + 1 and len(groups[i + 1]) == 4:
+            return True
+    return False
 
 
 def _has_phone(copy: str) -> bool:
@@ -146,7 +164,7 @@ def _has_phone(copy: str) -> bool:
         span = match.group()
         if _FULL_DATE.fullmatch(span) or _is_amount(span, copy[match.end():]):
             continue
-        if _PHONE_DIGITS.search(_span_digits(span)):
+        if _is_phone(_digit_groups(span)):
             return True
     return False
 
@@ -156,7 +174,8 @@ def _clean(value, limit: int) -> str | None:
         return None
     text = ' '.join(value.split())
     copy = unicodedata.normalize('NFKC', text).translate(_DASHES)  # 낱말·번호 판단은 이 사본으로 한다
-    if not text or len(text) > limit or _LAWYER_WORDS.search(copy) or _BANNED.search(copy) or _has_phone(copy):
+    if (not text or len(text) > limit or _LAWYER_WORDS.search(copy) or _BANNED.search(copy) or _EMAIL.search(copy)
+            or _has_phone(copy)):
         return None
     return text
 

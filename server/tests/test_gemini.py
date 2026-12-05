@@ -201,8 +201,38 @@ class LawyerGuideTests(unittest.TestCase):
         self.assert_filtered([unicodedata.normalize('NFD', '홍길동 변호사'), unicodedata.normalize('NFD', 'OO 법률사무실')], [])
 
     def test_ro_pum_only_when_word_ends(self):
-        self.assert_filtered(['로 펌 상담 내역', 'OO로펌 견적서', 'OO 로 펌'],
+        self.assert_filtered(['로 펌 상담 내역', 'OO로펌 견적서', 'OO 로 펌', '한빛 로 펌에서 상담하세요', '태평양 로 펌으로 연락하세요'],
                              ['배수로 펌프 수리 견적서', '누수로 펌프', '관리사무소로 펌프실'])
+
+    def test_amounts_with_particles_not_phone(self):
+        # 대표번호는 숫자 묶음 단위로만 보고, 금액 단위 뒤 조사·어미가 붙어도 금액으로 본다.
+        self.assert_filtered(
+            ['1588-1234원과 이자', '상담 1588-1234 정도', '15881234 문의'],
+            ['보증금은 15000000원입니다', '15000000원과 이자', '150000000원까지 돌려받을 수 있나요?', '보증금이 160000000원이에요.',
+             '보증금 150000000 반환 요구서', '15881234원을 보냈나요?', '18001234원짜리 계약', '16001234원 정도', '15881234원가량',
+             '01012345678원이에요', '15881234명이 피해를 봤나요?', '1588명이 서명했나요?', '15881234만 원 차용증',
+             '1588억 원 규모', '1600천 원을 받았나요?'])
+
+    def test_time_ranges_not_phone(self):
+        self.assert_filtered(
+            ['14:00 010-1234-5678 연락'],
+            ['근무시간 15:00-18:00', '16:30-19:00', '18:00-22:00 소음 녹음', '2024.01.05 14:00-15:00 통화 녹음',
+             '영상 2024.02.01(15:00) 촬영', '2024.01.01 10:30:15 통화 기록', '15:00:00-18:00:30 소음 녹음'])
+
+    def test_zero_prefix_from_group_start_only(self):
+        # 0 앞자리 번호는 숫자 묶음이 시작하는 자리에서만 찾는다(연도 안의 0 부터 번호를 만들지 않는다).
+        self.assert_filtered(
+            ['011-123-4567', '상담 전화 060-700-1234', '0607001234 문의'],
+            ['2026-01-01 14시 통화 녹음', '2024.03.05 22시 소음 측정 기록', '2024.01-2024.06 급여명세서', '2024.01.01-12.31 계약기간',
+             '접수번호 2024-01234567', '2024.10.01 1500000'])
+
+    def test_email_dropped(self):
+        self.assert_filtered(['상담 문의 counsel@example.org', '자료는 help.desk@law-office.co.kr 로 보내세요'],
+                             ['이메일 내역 캡처', '메일로 받은 계약서'])
+
+    def test_nfd_banned_word_dropped(self):
+        import unicodedata
+        self.assert_filtered([unicodedata.normalize('NFD', '추천 자료')], [])
 
     def test_lawyer_and_office_words_dropped(self):
         self.assert_filtered(
@@ -212,7 +242,7 @@ class LawyerGuideTests(unittest.TestCase):
 
     def test_prompt_forbids_lawyer_and_office_words(self):
         from app.services.gemini import ANSWER_PROMPT
-        for word in ('"변호사"', '"변호인"', '"법률사무소"', '"법률사무실"', '"법무법인"', '"로펌"', '상담에서 물어볼 질문'):
+        for word in ('"변호사"', '"변호인"', '"법률사무소"', '"법률사무실"', '"법무법인"', '"로펌"', '상담에서 물어볼 질문', '이메일 주소'):
             self.assertIn(word, ANSWER_PROMPT)
 
     def test_promotional_words_only_in_ad_form(self):
