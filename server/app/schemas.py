@@ -1,5 +1,6 @@
 """요청·응답 형식 정의 (구 models.py)."""
 import re
+import unicodedata
 from datetime import date
 from typing import Annotated, Literal
 
@@ -97,57 +98,45 @@ class ConsultationResult(BaseModel):
 
 # ---------- 변호사 찾기 ----------
 
-# 이유·질문·자료에서 버리는 문장. 프롬프트가 이 항목들에 '변호사'라는 낱말을 쓰지 말라고 하므로,
-# '변호사'가 들어간 항목은 모두 버린다('김 변호사', '변호사 상담: 홍길동'처럼 이름을 붙이는 우회를 막는다).
-_LAWYER_WORD = '변호사'
-# 광고성 표현과 법률 사무소. '최고'·'우수'는 광고 꼴만 막고 '최고장'·'채권최고액'·'최고 형량'·'우수관' 같은 말은 허용한다.
-# '관리사무소'처럼 사건 자료에 흔한 말은 막지 않도록 법률 사무소를 가리키는 말만 막는다.
+# 이유·질문·자료에서 버리는 문장. 프롬프트가 이 항목들에 아래 낱말을 쓰지 말라고 하므로, 들어간 항목은 모두 버린다
+# ('김 변호사', '담당 변호인 홍길동', 'OO 법률사무소'처럼 이름을 붙이는 우회를 막는다). '관리사무소'는 막지 않는다.
+_LAWYER_WORDS = re.compile(r'변호[사인]|법률\s*사무[소실]|법무\s*법인|로\s*펌')
+# 광고성 표현. '최고'·'우수'는 광고 꼴만 막고 '최고장'·'채권최고액'·'최고 형량'·'우수관' 같은 말은 허용한다.
 _BANNED = re.compile(
-    r'추천|최고의|최고\s*(?:예요|에요|입니다|이다|다\b|로\s*꼽|수준|실력|전문|로펌)|업계\s*최고'
-    r'|우수한|우수\s*(?:로펌|전문)|법무법인|법률\s*사무소|로펌'
+    r'추천|최고의|최고\s*(?:예요|에요|입니다|이다|다\b|로\s*꼽|수준|실력|전문)|업계\s*최고'
+    r'|우수한|우수\s*전문'
 )
-# 전화번호 후보: 숫자와 구분자(하이픈·en/em dash·슬래시·점·공백·괄호)가 이어진 부분. 쉼표는 구분자로 보지 않는다.
-_NUMBER_RUN = re.compile(r'\+?\(?\d[\d\s\-\u2013\u2014/.()]*\d|\d')
-_GROUP = re.compile(r'\+?\d+')
-# 숫자 바로 뒤에 붙으면 금액·수량으로 보는 단위
-_UNIT_AFTER = re.compile(r'\s*(?:원|만|천|억|명|개|건|일|년|%)')
-# 대표번호 앞자리. 19xx 는 연도(1998-2003 등)와 겹쳐 넣지 않는다.
-_REPRESENTATIVE = ('15', '16', '18')
 
-
-def _is_phone(digits: str, separated: bool, unit_after: bool) -> bool:
-    """구분자를 지운 숫자열 하나가 전화번호인지. 0으로 시작하는 9~11자리, 대표번호(15·16·18로 시작하는 8자리)."""
-    if digits.startswith('0') and 9 <= len(digits) <= 11:
-        return True
-    if len(digits) == 8 and digits.startswith(_REPRESENTATIVE):
-        # 구분자가 있으면(1588-1234) 뒤 단위와 상관없이 번호, 붙여 쓴 8자리는 뒤에 금액 단위가 없을 때만 번호
-        return separated or not unit_after
-    return False
+# ---- 전화번호: 판단용 사본에서 날짜를 지운 뒤 번호 모양만 막는다 ----
+# 판단용 사본은 NFKC(전각 숫자·기호를 반각으로)로 바꾸고, 여러 대시를 하이픈으로 모은다.
+_DASHES = str.maketrans({c: '-' for c in '\u2010\u2011\u2012\u2013\u2014\u2212\ufe63\uff0d'})
+# 완전한 날짜(2024.01.01, 2024-1-1, 2024. 1. 1.). 날짜 범위는 양쪽 날짜가 각각 지워진다.
+_DATE = re.compile(r'(?<!\d)(?:19|20)\d{2}\s*([./-])\s*(?:0?[1-9]|1[0-2])\s*\1\s*(?:0?[1-9]|[12]\d|3[01])(?!\d)\.?')
+_SEP = r'[\s\-/.]'
+_PREFIX = rf'(?:(?<![\d+])\(?0\d{{1,3}}|\+\s*82{_SEP}*\(?0?\)?{_SEP}*[1-9]\d{{0,2}})'
+_PHONE = re.compile(
+    # 0으로 시작하는 앞자리(+82 포함) + 구분된 3~4자리·4자리, 또는 7~8자리
+    rf'{_PREFIX}(?:\){_SEP}*|{_SEP}+)(?:\d{{3,4}}{_SEP}+\d{{4}}|\d{{7,8}})(?!\d)'
+    # 붙여 쓴 0 시작 9~11자리, 050X 는 12자리, +82 뒤 붙여 쓴 번호
+    r'|(?<!\d)0\d{8,10}(?!\d)|(?<!\d)050\d{9}(?!\d)|\+\s*82\s*0?[1-9]\d{7,10}(?!\d)'
+    # 대표번호(15·16·18xx-xxxx). 구분자가 있으면 번호이고, 뒤에 '만·천·억'이 붙은 금액 범위(1500-2000만 원)만 뺀다.
+    # 19xx 는 연도 범위(1998-2003)와 겹쳐 넣지 않는다.
+    rf'|(?<!\d)1[568]\d{{2}}{_SEP}+\d{{4}}(?!\d)(?!\s*[만천억])'
+    # 붙여 쓴 8자리는 바로 뒤가 '원'(원본·원고 제외)일 때만 금액으로 본다.
+    r'|(?<!\d)1[568]\d{6}(?!\d)(?!\s*원(?!본|고))'
+)
 
 
 def _has_phone(text: str) -> bool:
-    for run in _NUMBER_RUN.finditer(text):
-        unit_after = bool(_UNIT_AFTER.match(text, run.end()))
-        groups = _GROUP.findall(run.group())
-        # 구분자로 나뉜 묶음을 이어 붙인 모든 구간을 본다(날짜 뒤에 번호가 오는 경우 등).
-        for i in range(len(groups)):
-            for j in range(i + 1, len(groups) + 1):
-                part = groups[i:j]
-                digits = ''.join(g.lstrip('+') for g in part)
-                if part[0].startswith('+82'):
-                    digits = '0' + digits[2:].lstrip('0')
-                elif part[0].startswith('+'):
-                    continue
-                if _is_phone(digits, len(part) > 1, unit_after and j == len(groups)):
-                    return True
-    return False
+    copy = unicodedata.normalize('NFKC', text).translate(_DASHES)
+    return bool(_PHONE.search(_DATE.sub(' ', copy)))
 
 
 def _clean(value, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     text = ' '.join(value.split())
-    if not text or len(text) > limit or _LAWYER_WORD in text or _BANNED.search(text) or _has_phone(text):
+    if not text or len(text) > limit or _LAWYER_WORDS.search(text) or _BANNED.search(text) or _has_phone(text):
         return None
     return text
 
