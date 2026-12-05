@@ -1,4 +1,5 @@
 """요청·응답 형식 정의 (구 models.py)."""
+import re
 from datetime import date
 from typing import Annotated, Literal
 
@@ -61,6 +62,14 @@ class WebSource(BaseModel):
     url: str
 
 
+class LawyerGuide(BaseModel):
+    """도움받을 곳 카드에 쓰는 AI 작성 내용. 실제 변호사 정보는 담지 않고, 앱이 '나의 변호사' 검색 주소를 만든다."""
+    field: str | None = None  # LAWYER_FIELDS 의 코드. 목록에 없으면 None
+    reason: str | None = None  # field 를 고른 이유 한 문장. field 가 없으면 None
+    questions: list[str] = Field(default_factory=list, max_length=3)
+    documents: list[str] = Field(default_factory=list, max_length=3)
+
+
 class ConsultationResult(BaseModel):
     mode: Literal['demo', 'retrieval', 'rag']
     summary: str
@@ -73,16 +82,76 @@ class ConsultationResult(BaseModel):
     # 웹 검색 답변과 함께 보여 줘야 하는 Google Search Suggestions HTML(searchEntryPoint.renderedContent).
     # Gemini API 약관상 웹 검색 답변은 이 Search Suggestions 와 함께 표시한다. 일반 답변으로 대체되면 null.
     searchSuggestionsHtml: str | None = None
+    # AI 가 고른 변호사 분야와 상담 준비. AI 답변이 없거나 값이 모두 버려지면 null 이고, 앱은 상담 분야의 기본값을 쓴다.
+    lawyer: LawyerGuide | None = None
+
+
+# ---------- 변호사 찾기 ----------
+
+# AI 가 고를 수 있는 '나의 변호사' 분야 17개(코드: 이름). 앱 src/domain/lawyer.ts 의 FIELDS 와 같은 목록이다.
+LAWYER_FIELDS = {
+    'C0108': '임대차', 'C0102': '부동산', 'C0111': '채권추심', 'C0107': '교통사고', 'C0106': '손해배상', 'C0105': '의료',
+    'C0301': '형사 일반', 'C0302': '성폭력', 'C0303': '학교폭력', 'C0403': '이혼', 'C0402': '상속', 'C0401': '가사 일반',
+    'C07': '노동', 'C0702': '산재', 'C0602': '개인 파산·회생', 'C0101': '민사 일반', 'C0501': '행정 일반',
+}
+# 변호사 이름·사무소·전화번호, 광고성 표현, 등록 변호사만 쓸 수 있는 '전문변호사'가 들어간 문장은 버린다.
+# '관리사무소'처럼 사건 자료에 흔한 말은 막지 않도록 법률 사무소를 가리키는 말만 막는다.
+_BANNED = re.compile(r'추천|최고|우수|전문\s*변호사|법무법인|법률\s*사무소|변호사\s*사무소|로펌|\d{2,4}[-.\s)]*\d{3,4}[-.\s]*\d{4}')
+# '홍길동 변호사'처럼 이름으로 보이는 말 뒤의 '변호사'. 아래의 일반 낱말은 이름이 아니므로 허용한다.
+_NAMED_LAWYER = re.compile(r'([가-힣]{2,4})\s*변호사')
+_GENERIC_BEFORE_LAWYER = {'분야', '담당', '개인', '국선', '상담', '해당', '선임', '다른', '일반', '전담', '소속', '지역',
+                          '사선', '대리인', '대리'}
+
+
+def _clean(value, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = ' '.join(value.split())
+    if not text or len(text) > limit or _BANNED.search(text):
+        return None
+    if any(m.group(1) not in _GENERIC_BEFORE_LAWYER for m in _NAMED_LAWYER.finditer(text)):
+        return None
+    return text
+
+
+def _clean_list(values, limit: int) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    kept = [text for text in (_clean(v, limit) for v in values) if text]
+    return list(dict.fromkeys(kept))[:3]
+
+
+def sanitize_lawyer(value) -> dict | None:
+    """AI 가 준 lawyer 값을 걸러 낸다. 형식이 틀려도 오류를 내지 않고 틀린 값만 버린다(답변 전체는 살린다)."""
+    if not isinstance(value, dict):
+        return None
+    field = value.get('field').strip() if isinstance(value.get('field'), str) else None
+    field = field if field in LAWYER_FIELDS else None
+    reason = _clean(value.get('reason'), 120) if field else None
+    questions = _clean_list(value.get('questions'), 100)
+    documents = _clean_list(value.get('documents'), 60)
+    if not (field or questions or documents):
+        return None
+    return {'field': field, 'reason': reason, 'questions': questions, 'documents': documents}
 
 
 # ---------- 생성형 AI 응답 (서버 내부 검증용) ----------
 
-class GeneratedAnswer(BaseModel):
+class _WithLawyer(BaseModel):
+    lawyer: LawyerGuide | None = None
+
+    @field_validator('lawyer', mode='before')
+    @classmethod
+    def drop_invalid_lawyer(cls, value):
+        return sanitize_lawyer(value)
+
+
+class GeneratedAnswer(_WithLawyer):
     summary: str = Field(min_length=1, max_length=6000)
     citedIds: list[str] = Field(min_length=1, max_length=3)
 
 
-class GeneralAnswer(BaseModel):
+class GeneralAnswer(_WithLawyer):
     summary: str = Field(min_length=1, max_length=6000)
 
 

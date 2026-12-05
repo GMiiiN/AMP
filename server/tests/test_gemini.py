@@ -82,6 +82,58 @@ class GeminiServiceTests(unittest.TestCase):
 
 
 
+class LawyerGuideTests(unittest.TestCase):
+    """답변과 함께 받는 lawyer 값. 틀린 값은 재시도하지 않고 그 값만 버린다."""
+
+    def answer(self, lawyer):
+        ai, client = service(generate=[text_response({'summary': '요약', 'citedIds': ['fixture-1'], 'lawyer': lawyer})])
+        return asyncio.run(ai.generate_answer({}, [record()])), client
+
+    def test_schema_limits_field_to_seventeen_codes(self):
+        _, client = self.answer(None)
+        config = client.aio.models.generate_content.await_args.kwargs['config']
+        lawyer = config.response_json_schema['properties']['lawyer']
+        self.assertEqual(len(lawyer['properties']['field']['enum']), 17)
+        self.assertIn('C0108(임대차)', config.system_instruction)
+
+    def test_valid_lawyer_kept(self):
+        answer, _ = self.answer({'field': 'C0108', 'reason': '보증금 문제예요.', 'questions': ['보증금은 언제 받나요?'],
+                                 'documents': ['임대차계약서']})
+        self.assertEqual(answer.lawyer.field, 'C0108')
+        self.assertEqual(answer.lawyer.reason, '보증금 문제예요.')
+
+    def test_malformed_lawyer_dropped_without_retry(self):
+        for bad in ('C0108', ['x'], {'field': 'C0108', 'reason': 3, 'questions': 'x', 'documents': None}):
+            with self.subTest(bad=bad):
+                answer, client = self.answer(bad)
+                self.assertEqual(answer.summary, '요약')
+                self.assertEqual(client.aio.models.generate_content.await_count, 1)
+        answer, _ = self.answer({'field': 'C0108', 'reason': 3, 'questions': 'x', 'documents': None})
+        self.assertEqual((answer.lawyer.field, answer.lawyer.reason, answer.lawyer.questions), ('C0108', None, []))
+        self.assertIsNone(self.answer('C0108')[0].lawyer)
+
+    def test_unknown_field_drops_reason(self):
+        answer, _ = self.answer({'field': 'C0201', 'reason': '상사 문제예요.', 'questions': [], 'documents': ['계약서']})
+        self.assertIsNone(answer.lawyer.field)
+        self.assertIsNone(answer.lawyer.reason)
+        self.assertEqual(answer.lawyer.documents, ['계약서'])
+
+    def test_banned_words_and_contacts_dropped(self):
+        answer, _ = self.answer({'field': 'C0301', 'reason': '최고의 형사 분야예요.', 'questions': [
+            '이 분야 추천 변호사가 있나요?', '전문변호사를 찾아야 하나요?', '02-123-4567 로 연락해도 되나요?', '김철수 변호사에게 물어볼까요?',
+            '고소는 언제 하나요?', '합의는 어떻게 하나요?', '처벌은 어떻게 되나요?', '고소는 언제 하나요?'],
+            'documents': ['관리사무소 민원 기록', '우수 사례 자료']})
+        self.assertEqual(answer.lawyer.field, 'C0301')
+        self.assertIsNone(answer.lawyer.reason)
+        self.assertEqual(answer.lawyer.questions, ['고소는 언제 하나요?', '합의는 어떻게 하나요?', '처벌은 어떻게 되나요?'])
+        self.assertEqual(answer.lawyer.documents, ['관리사무소 민원 기록'])
+
+    def test_general_answer_also_carries_lawyer(self):
+        ai, _ = service(generate=[text_response({'summary': '일반', 'lawyer': {'field': 'C0101', 'reason': '민사 문제예요.',
+                                                                              'questions': [], 'documents': []}})])
+        self.assertEqual(asyncio.run(ai.generate_general_answer({})).lawyer.field, 'C0101')
+
+
 class TimeBudgetTests(unittest.TestCase):
     """Gemini가 응답하지 않아도 재시도 포함 전체 대기가 상한 안에 끝나 대체 응답을 앱 제한(60초) 안에 줄 수 있다."""
 

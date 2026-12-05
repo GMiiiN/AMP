@@ -4,6 +4,10 @@ import numpy as np
 from app.schemas import GeneralAnswer, GeneratedAnswer, SearchAnswer, WebSource
 from app.services.gemini import AiUnavailable
 
+# AI 가 고른 변호사 분야와 상담 준비 예시(형식이 올바른 값).
+LAWYER = {'field': 'C07', 'reason': '약속한 급여를 받지 못한 노동 문제예요.',
+          'questions': ['체불 임금은 어떤 절차로 받을 수 있나요?', '퇴직금도 함께 청구할 수 있나요?', '진정과 소송 중 무엇이 먼저인가요?'],
+          'documents': ['근로계약서', '급여 이체 내역', '근무 기록']}
 REQUEST = {'category': '임금체불', 'date': '2026-01-01', 'amount': '20000', 'description': '임금 급여 지급이 지연되었습니다', 'answers': ['네']}
 
 
@@ -31,8 +35,9 @@ class FakeAI:
     embedding_model = 'gemini-embedding-001'
     dimensions = 4
 
-    def __init__(self, fail_generate=False, fail_embed=False, cite=None, fail_search=False):
+    def __init__(self, fail_generate=False, fail_embed=False, cite=None, fail_search=False, lawyer=None):
         self.fail_generate = fail_generate
+        self.lawyer = lawyer  # 답변과 함께 돌려줄 lawyer 원본 값(검증 전)
         self.fail_search = fail_search
         self.fail_embed = fail_embed
         self.cite = cite
@@ -48,7 +53,7 @@ class FakeAI:
         self.calls.append(('answer', situation, precedents))
         if self.fail_generate:
             raise AiUnavailable()
-        return GeneratedAnswer(summary='AI 요약', citedIds=self.cite or [precedents[0]['id']])
+        return GeneratedAnswer(summary='AI 요약', citedIds=self.cite or [precedents[0]['id']], lawyer=self.lawyer)
 
     async def generate_search_answer(self, situation):
         self.calls.append(('search', situation))
@@ -61,7 +66,7 @@ class FakeAI:
         self.calls.append(('general', situation))
         if self.fail_generate:
             raise AiUnavailable()
-        return GeneralAnswer(summary='일반 안내')
+        return GeneralAnswer(summary='일반 안내', lawyer=self.lawyer)
 
     async def embed_query(self, text):
         self.calls.append(('embed', text))

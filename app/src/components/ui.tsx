@@ -80,16 +80,20 @@ export function Button({
   secondary = false,
   disabled = false,
   icon,
+  accessibilityLabel,
 }: {
   label: string;
   onPress: () => void;
   secondary?: boolean;
   disabled?: boolean;
   icon?: React.ComponentProps<typeof Ionicons>["name"];
+  /** 화면 글자만으로 구분되지 않을 때 스크린리더가 읽을 이름. 없으면 화면 글자를 읽는다. */
+  accessibilityLabel?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}

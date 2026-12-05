@@ -5,6 +5,7 @@ import {
   ConsultationResult,
   QuestionMode,
 } from "../domain/model";
+import { parseLawyer } from "../domain/lawyer";
 export type { ConsultationResult } from "../domain/model";
 export const usesApi = process.env.EXPO_PUBLIC_USE_API === "true";
 export type QuestionSet = { questions: string[]; mode: QuestionMode };
@@ -132,7 +133,8 @@ const apiConsultation: ConsultationService = {
       throw new ConsultationError("웹 검색 출처 형식을 확인하지 못했습니다.");
     if (r.searchSuggestionsHtml != null && typeof r.searchSuggestionsHtml !== "string")
       throw new ConsultationError("검색 제안 형식을 확인하지 못했습니다.");
-    return { ...r, searchMethod: r.searchMethod ?? undefined };
+    // 변호사 찾기 값은 틀려도 오류를 내지 않고 그 값만 버린다. 카드는 상담 분야의 기본값으로 보여 준다.
+    return { ...r, searchMethod: r.searchMethod ?? undefined, lawyer: parseLawyer(r.lawyer) };
   },
 };
 export const consultationService = usesApi ? apiConsultation : demoConsultation;

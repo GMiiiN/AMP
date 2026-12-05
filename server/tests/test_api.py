@@ -15,7 +15,7 @@ from app.deps import get_ai_service
 from app.main import app
 from app.repositories.vector_store import SqliteVectorStore, build_store
 from app.services.gemini import GeminiService
-from helpers import REQUEST, FakeAI, FakeEmbedder, record
+from helpers import LAWYER, REQUEST, FakeAI, FakeEmbedder, record
 
 
 class ScoredEmbedder(FakeEmbedder):
@@ -134,6 +134,41 @@ class RetrievalTests(ApiTestCase):
         self.assertEqual([p['cited'] for p in data['precedents']], [False, True, False])
         self.assertIn('자문이 아닙니다', data['notice'])
         self.assertEqual([c[0] for c in ai.calls], ['embed', 'answer'])
+
+    def test_rag_answer_carries_lawyer_guide(self):
+        path = self.make_index([record()])
+        self.use_ai(FakeAI(lawyer=LAWYER))
+        with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': str(path)}):
+            data = self.client.post('/api/consultations/result', json=REQUEST).json()
+        self.assertEqual(data['mode'], 'rag')
+        self.assertEqual(data['lawyer'], LAWYER)
+
+    def test_invalid_lawyer_values_dropped_but_answer_kept(self):
+        path = self.make_index([record()])
+        bad = {'field': 'C9999', 'reason': '목록에 없는 분야예요.', 'questions': ['홍길동 변호사에게 맡기면 되나요?', '합의는 언제 하나요?', 3],
+               'documents': ['김앤장 법률사무소 연락처', '010-1234-5678 로 연락', '근로계약서']}
+        self.use_ai(FakeAI(lawyer=bad))
+        with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': str(path)}):
+            data = self.client.post('/api/consultations/result', json=REQUEST).json()
+        self.assertEqual(data['summary'], 'AI 요약')
+        # 응답은 null 값을 싣지 않는다. 틀린 분야와 그 이유는 빠지고 나머지 항목만 남는다.
+        self.assertEqual(data['lawyer'], {'questions': ['합의는 언제 하나요?'], 'documents': ['근로계약서']})
+
+    def test_answer_failure_has_no_lawyer_guide(self):
+        # AI 가 실패하면 lawyer 는 비우고, 앱이 상담 분야의 기본 분야와 기관만 보여 준다.
+        path = self.make_index([record()])
+        self.use_ai(FakeAI(fail_generate=True, lawyer=LAWYER))
+        with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': str(path)}):
+            data = self.client.post('/api/consultations/result', json=REQUEST).json()
+        self.assertEqual(data['mode'], 'retrieval')
+        self.assertNotIn('lawyer', data)
+
+    def test_other_category_general_answer_carries_lawyer_guide(self):
+        self.use_ai(FakeAI(fail_search=True, lawyer=LAWYER))
+        with patch.dict(os.environ, {'CONSULTATION_MODE': 'rag', 'VECTOR_DB_PATH': '/nonexistent/test.sqlite3'}):
+            data = self.client.post('/api/consultations/result', json={**REQUEST, 'category': '기타'}).json()
+        self.assertEqual(data['summary'], '일반 안내')
+        self.assertEqual(data['lawyer']['field'], 'C07')
 
     def test_embedding_failure_falls_back_to_tfidf(self):
         path = self.make_index([record()], FakeEmbedder())

@@ -25,6 +25,7 @@ import {
 import { SimilarPrecedent } from "../components/SimilarPrecedent";
 import { WebSources } from "../components/WebSources";
 import { SearchSuggestions } from "../components/SearchSuggestions";
+import { HelpCard } from "../components/HelpCard";
 import { useApp } from "../state/AppProvider";
 import {
   categories,
@@ -538,14 +539,12 @@ export function Result() {
               />
             ))}
           </Card>
-          <Card>
-            <Text style={s.badge}>05 · 도움받을 곳</Text>
-            <Text style={s.body}>
-              전문 상담 기관 안내는 실제 서비스 연동 시 제공됩니다.
-            </Text>
-          </Card>
         </>
       )}
+      {/* 05 · 도움받을 곳은 결과를 받지 못한 오류 때도 기본값으로 보여 준다. 불러오는 중에만 숨긴다. */}
+      {error || result ? (
+        <HelpCard category={d.category} lawyer={result?.lawyer} />
+      ) : null}
     </Screen>
   );
 }
