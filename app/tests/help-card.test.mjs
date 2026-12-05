@@ -157,3 +157,15 @@ test("카드: AI 내용이 없으면 질문·자료를 숨기고, 기타는 공�
   assert.ok(button("경찰 신고 전화 112"));
   await act(async () => root.unmount());
 });
+
+test("카드: 물어볼 질문·챙겨 갈 자료는 내용만 보이고 'AI 작성' 표시는 없다", async () => {
+  const root = await renderCard({ category: "전세사기", lawyer: AI });
+  const lists = byName("AiList").map((e) => text(e.type(e.props)));
+  assert.equal(lists.length, 2);
+  assert.match(lists[0], /상담할 때 물어볼 질문/);
+  assert.match(lists[0], /보증금은 언제 받나요\?/);
+  assert.match(lists[1], /챙겨 갈 자료/);
+  assert.match(lists[1], /임대차계약서/);
+  for (const list of lists) assert.doesNotMatch(list, /AI 작성/);
+  await act(async () => root.unmount());
+});
