@@ -100,5 +100,7 @@ type AlertFn = (title: string, message?: string) => void;
 /** 전화 앱을 연다(사용자가 한 번 더 눌러야 걸린다). 열지 못하면 번호를 알려 준다. */
 export function callAgency(number: string, label: string, alert: AlertFn, openURL: (url: string) => Promise<unknown>) {
   const shown = label.replace(/^\S+\s/, "");
-  void openURL(`tel:${number}`).catch(() => alert("전화를 걸 수 없어요", `${shown}로 직접 전화해 주세요.`));
+  // 끝자리를 읽은 소리에 받침이 있으면(0 십·백·천, 3 삼, 6 육) "으로", 없거나 ㄹ이면 "로"
+  const particle = /[036]$/.test(number) ? "으로" : "로";
+  void openURL(`tel:${number}`).catch(() => alert("전화를 걸 수 없어요", `${shown}${particle} 직접 전화해 주세요.`));
 }

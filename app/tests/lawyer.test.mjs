@@ -111,3 +111,25 @@ test("전화는 숫자만 넘기고, 열지 못하면 번호를 알려 준다", 
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(alerts, [["전화를 걸 수 없어요", "112로 직접 전화해 주세요."]]);
 });
+
+test("전화 실패 안내의 조사는 끝자리 소리를 따른다(1350으로, 132로, 1377로)", async () => {
+  const alerts = [];
+  const fail = () => Promise.reject(Error("x"));
+  for (const [number, label] of [["1350", "전화 1350"], ["132", "전화 132"], ["1377", "전화 1377"], ["16612642", "전화 1661-2642"]])
+    callAgency(number, label, (...a) => alerts.push(a[1]), fail);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(alerts, [
+    "1350으로 직접 전화해 주세요.",
+    "132로 직접 전화해 주세요.",
+    "1377로 직접 전화해 주세요.",
+    "1661-2642로 직접 전화해 주세요.",
+  ]);
+});
+
+test("앱과 서버의 변호사 분야 목록(코드·이름·순서)이 같다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const schemas = readFileSync(new URL("../../server/app/schemas.py", import.meta.url), "utf8");
+  const block = schemas.slice(schemas.indexOf("LAWYER_FIELDS = {"), schemas.indexOf("}", schemas.indexOf("LAWYER_FIELDS = {")));
+  const server = [...block.matchAll(/'(C\d+)': '([^']+)'/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(server, FIELDS.filter(([code]) => code));
+});

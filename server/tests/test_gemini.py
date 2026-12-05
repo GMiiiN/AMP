@@ -128,6 +128,50 @@ class LawyerGuideTests(unittest.TestCase):
         self.assertEqual(answer.lawyer.questions, ['고소는 언제 하나요?', '합의는 어떻게 하나요?', '처벌은 어떻게 되나요?'])
         self.assertEqual(answer.lawyer.documents, ['관리사무소 민원 기록'])
 
+    def test_named_lawyers_and_phone_numbers_dropped(self):
+        from app.schemas import _clean
+        dropped = ['김 변호사에게 물어보세요.', '박변호사에게 맡기면 되나요?', '변호사 홍길동에게 문의하세요.',
+                   '상담 전화 1588-0000', '1588-1234로 연락하세요.', '15881234 번호로 거세요', '02-123-4567',
+                   '010 1234 5678', '01012345678', '최고의 선택이에요.', '우수 사례 자료']
+        kept = ['최고장 사본', '이행 최고서를 보냈나요?', '보증금 100000000원 이체 내역', '20000000원 차용증',
+                '15000000원 보증금 계약서', '1588명 피해자 명단', '국선 변호사를 신청할 수 있나요?',
+                '변호사 상담 전에 무엇을 정리할까요?', '변호사 선임 비용은 얼마인가요?', '관리사무소 민원 기록',
+                '2026.11.01 계약서']
+        for text in dropped:
+            with self.subTest(dropped=text):
+                self.assertIsNone(_clean(text, 100))
+        for text in kept:
+            with self.subTest(kept=text):
+                self.assertEqual(_clean(text, 100), text)
+
+    def test_reason_filtered_with_same_rules(self):
+        answer, _ = self.answer({'field': 'C0108', 'reason': '박변호사가 잘 아는 분야예요.', 'questions': ['보증금은 언제 받나요?'],
+                                 'documents': []})
+        self.assertEqual(answer.lawyer.field, 'C0108')
+        self.assertIsNone(answer.lawyer.reason)
+
+    def test_schema_limits_items_to_three(self):
+        _, client = self.answer(None)
+        lawyer = client.aio.models.generate_content.await_args.kwargs['config'].response_json_schema['properties']['lawyer']
+        self.assertEqual(lawyer['properties']['questions']['maxItems'], 3)
+        self.assertEqual(lawyer['properties']['documents']['maxItems'], 3)
+
+    def test_general_schema_includes_lawyer(self):
+        ai, client = service(generate=[text_response({'summary': '일반'})])
+        asyncio.run(ai.generate_general_answer({}))
+        config = client.aio.models.generate_content.await_args.kwargs['config']
+        self.assertIn('lawyer', config.response_json_schema['properties'])
+        self.assertIn('lawyer', config.response_json_schema['required'])
+        self.assertIn('C0108(임대차)', config.system_instruction)
+
+    def test_lawyer_field_is_enum_of_seventeen_codes(self):
+        from app.schemas import LAWYER_FIELDS, LawyerGuide
+        from pydantic import ValidationError as PydanticError
+        enum = LawyerGuide.model_json_schema()['properties']['field']['anyOf'][0]['enum']
+        self.assertEqual(enum, list(LAWYER_FIELDS))
+        with self.assertRaises(PydanticError):
+            LawyerGuide(field='C9999')
+
     def test_general_answer_also_carries_lawyer(self):
         ai, _ = service(generate=[text_response({'summary': '일반', 'lawyer': {'field': 'C0101', 'reason': '민사 문제예요.',
                                                                               'questions': [], 'documents': []}})])

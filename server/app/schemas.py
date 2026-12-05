@@ -62,9 +62,18 @@ class WebSource(BaseModel):
     url: str
 
 
+# AI 가 고를 수 있는 '나의 변호사' 분야 17개(코드: 이름). 앱 src/domain/lawyer.ts 의 FIELDS 와 같은 목록이다.
+LAWYER_FIELDS = {
+    'C0108': '임대차', 'C0102': '부동산', 'C0111': '채권추심', 'C0107': '교통사고', 'C0106': '손해배상', 'C0105': '의료',
+    'C0301': '형사 일반', 'C0302': '성폭력', 'C0303': '학교폭력', 'C0403': '이혼', 'C0402': '상속', 'C0401': '가사 일반',
+    'C07': '노동', 'C0702': '산재', 'C0602': '개인 파산·회생', 'C0101': '민사 일반', 'C0501': '행정 일반',
+}
+LawyerField = Literal[tuple(LAWYER_FIELDS)]
+
+
 class LawyerGuide(BaseModel):
     """도움받을 곳 카드에 쓰는 AI 작성 내용. 실제 변호사 정보는 담지 않고, 앱이 '나의 변호사' 검색 주소를 만든다."""
-    field: str | None = None  # LAWYER_FIELDS 의 코드. 목록에 없으면 None
+    field: LawyerField | None = None  # LAWYER_FIELDS 의 코드. 목록에 없으면 None
     reason: str | None = None  # field 를 고른 이유 한 문장. field 가 없으면 None
     questions: list[str] = Field(default_factory=list, max_length=3)
     documents: list[str] = Field(default_factory=list, max_length=3)
@@ -88,28 +97,34 @@ class ConsultationResult(BaseModel):
 
 # ---------- 변호사 찾기 ----------
 
-# AI 가 고를 수 있는 '나의 변호사' 분야 17개(코드: 이름). 앱 src/domain/lawyer.ts 의 FIELDS 와 같은 목록이다.
-LAWYER_FIELDS = {
-    'C0108': '임대차', 'C0102': '부동산', 'C0111': '채권추심', 'C0107': '교통사고', 'C0106': '손해배상', 'C0105': '의료',
-    'C0301': '형사 일반', 'C0302': '성폭력', 'C0303': '학교폭력', 'C0403': '이혼', 'C0402': '상속', 'C0401': '가사 일반',
-    'C07': '노동', 'C0702': '산재', 'C0602': '개인 파산·회생', 'C0101': '민사 일반', 'C0501': '행정 일반',
-}
 # 변호사 이름·사무소·전화번호, 광고성 표현, 등록 변호사만 쓸 수 있는 '전문변호사'가 들어간 문장은 버린다.
-# '관리사무소'처럼 사건 자료에 흔한 말은 막지 않도록 법률 사무소를 가리키는 말만 막는다.
-_BANNED = re.compile(r'추천|최고|우수|전문\s*변호사|법무법인|법률\s*사무소|변호사\s*사무소|로펌|\d{2,4}[-.\s)]*\d{3,4}[-.\s]*\d{4}')
-# '홍길동 변호사'처럼 이름으로 보이는 말 뒤의 '변호사'. 아래의 일반 낱말은 이름이 아니므로 허용한다.
-_NAMED_LAWYER = re.compile(r'([가-힣]{2,4})\s*변호사')
-_GENERIC_BEFORE_LAWYER = {'분야', '담당', '개인', '국선', '상담', '해당', '선임', '다른', '일반', '전담', '소속', '지역',
-                          '사선', '대리인', '대리'}
+# - '관리사무소'처럼 사건 자료에 흔한 말은 막지 않도록 법률 사무소를 가리키는 말만 막는다.
+# - '최고'는 막되 법률 용어 '최고장'·'최고서'(이행 최고서)는 허용한다.
+_BANNED = re.compile(r'추천|최고(?!장|서)|우수|전문\s*변호사|법무법인|법률\s*사무소|변호사\s*사무소|로펌')
+# 전화번호. 금액(예: 100000000원, 15000000원)은 막지 않도록 번호 모양만 본다.
+# - 지역·휴대전화 번호: 0으로 시작하고 구분자가 있는 02-123-4567, 010 1234 5678 / 구분자 없는 휴대전화 01012345678
+# - 대표번호: 15xx~19xx 뒤 4자리(1588-0000, 15880000). 뒤에 금액·수량 단위가 붙으면 번호로 보지 않는다.
+_PHONE = re.compile(
+    r'(?<!\d)0\d{1,2}[-.\s)]+\d{3,4}[-.\s]+\d{4}(?!\d)'
+    r'|(?<!\d)01\d{8,9}(?!\d)'
+    r'|(?<![\d,])1[5-9]\d{2}[-.\s]?\d{4}(?![\d,])(?!\s*(?:원|만|천|억|명|개|건|일|년|%))'
+)
+# '변호사'는 사람을 가리키지 않는 일반 표현에서만 허용한다. 이 표현을 지운 뒤에도 '변호사'가 남으면
+# ('김 변호사', '박변호사', '변호사 홍길동에게' 등) 특정 변호사를 가리킬 수 있으므로 그 문장을 버린다.
+_ALLOWED_LAWYER = re.compile(
+    r'(?:국선|사선)\s*변호사'
+    r'|변호사\s*(?:상담|선임|비용|수임료|선임료|도움)'
+    r'|변호사(?:와|에게|를|의)\s*(?:상담|선임|도움|비용)'
+)
 
 
 def _clean(value, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     text = ' '.join(value.split())
-    if not text or len(text) > limit or _BANNED.search(text):
+    if not text or len(text) > limit or _BANNED.search(text) or _PHONE.search(text):
         return None
-    if any(m.group(1) not in _GENERIC_BEFORE_LAWYER for m in _NAMED_LAWYER.finditer(text)):
+    if '변호사' in _ALLOWED_LAWYER.sub('', text):
         return None
     return text
 

@@ -85,8 +85,8 @@ LAWYER_SCHEMA = {
     'properties': {
         'field': {'type': 'string', 'enum': list(LAWYER_FIELDS)},
         'reason': {'type': 'string'},
-        'questions': {'type': 'array', 'items': {'type': 'string'}},
-        'documents': {'type': 'array', 'items': {'type': 'string'}},
+        'questions': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 3},
+        'documents': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 3},
     },
     'required': ['field', 'reason', 'questions', 'documents'],
 }

@@ -541,10 +541,16 @@ export function Result() {
           </Card>
         </>
       )}
-      {/* 05 · 도움받을 곳은 결과를 받지 못한 오류 때도 기본값으로 보여 준다. 불러오는 중에만 숨긴다. */}
-      {error || result ? (
+      {/* 05 · 도움받을 곳은 결과를 받지 못한 오류 때도 기본값으로 보여 준다. 불러오는 중에는 숨긴다.
+          지금 내용으로 받은 결과(d.result)만 쓰고, 요청이 실패했으면 옛 결과의 분야·이유를 넘기지 않는다.
+          key 는 요청한 내용이라, 내용을 고쳐 결과가 바뀌면 카드에서 고른 분야도 버린다. */}
+      {error || d.result ? (
         <View style={error ? { marginTop: 16 } : undefined}>
-          <HelpCard category={d.category} lawyer={result?.lawyer} />
+          <HelpCard
+            key={JSON.stringify([d.category, d.date, d.amount, d.description, d.answers])}
+            category={d.category}
+            lawyer={error ? undefined : d.result?.lawyer}
+          />
         </View>
       ) : null}
     </Screen>
