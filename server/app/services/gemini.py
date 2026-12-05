@@ -1,6 +1,7 @@
 """Gemini API 연계 (INR-004). 서버에서만 호출하며 API 키는 환경변수로만 받는다(SER-006).
 
 - 생성: 추가 질문 2개, 판례 근거 답변, 기타 분야 일반 답변. JSON 구조화 출력 후 Pydantic으로 다시 검증한다.
+  답변에는 도움받을 곳 카드용 lawyer(변호사 분야·이유·질문·자료)를 함께 받고, 틀린 값은 답변을 버리지 않고 그 값만 버린다.
 - 기타 분야 웹 검색: 별도 모델(GEMINI_SEARCH_MODEL)로 Google Search grounding 답변과 출처 링크를 받는다.
   한도 초과(429)·접근 거부(403/404) 등은 재시도해도 소용없으므로 1회만 시도하고, 실패하면 호출한 쪽이 일반 답변으로 대체한다.
   검색 호출은 search_timeout_ms 안에 끝나지 않으면 실패로 본다. 403/404(모델 접근 거부)를 한 번 받으면 프로세스가 도는 동안 검색을 건너뛴다.
@@ -23,7 +24,7 @@ from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
 
-from ..schemas import GeneralAnswer, GeneratedAnswer, GeneratedQuestions, SearchAnswer, WebSource
+from ..schemas import LAWYER_FIELDS, GeneralAnswer, GeneratedAnswer, GeneratedQuestions, SearchAnswer, WebSource
 
 logger = logging.getLogger('lifelaw')
 T = TypeVar('T')
@@ -45,16 +46,28 @@ _COMMON_RULES = (
     '법률 용어가 필요하면 쉬운 설명을 덧붙인다. 존댓말 한국어로 쓴다. '
 )
 
+# 도움받을 곳 카드(변호사 찾기)에 쓰는 내용. 같은 답변 요청에서 함께 받는다(AI 를 한 번 더 부르지 않는다).
+_LAWYER_RULES = (
+    'lawyer 에는 사용자가 찾아볼 변호사 분야와 상담 준비를 쓴다. field 는 다음 코드 중 상황에 가장 맞는 하나만 고른다: '
+    + ', '.join(f'{code}({name})' for code, name in LAWYER_FIELDS.items()) + '. '
+    'reason 은 그 분야를 고른 이유를 60자 이내 한 문장으로, questions 는 상담에서 물어볼 질문 3개를 각 45자 이내로, '
+    'documents 는 상담에 챙겨 갈 자료 3개를 각 25자 이내 명사구로 쓴다. '
+    '변호사나 법률사무소의 이름, 전화번호, 이메일 주소 같은 연락처를 쓰지 않고, 특정 변호사를 가리키지 않는다. '
+    '"추천", "최고", "우수", "전문변호사"라는 말을 쓰지 않는다. '
+    'reason, questions, documents 에는 "변호사", "변호인", "법률사무소", "법률사무실", "법무법인", "로펌"이라는 낱말을 쓰지 않는다. '
+    '질문은 상대를 부르지 않고 바로 묻는 문장으로 쓰고(예: "보증금은 언제 돌려받을 수 있나요?"), 필요하면 "상담할 때"처럼 쓴다.'
+)
+
 ANSWER_PROMPT = _COMMON_RULES + (
     'precedents 에 주어진 판례만 근거로 사용한다. 사용자의 상황과 판례의 사실관계가 다를 수 있음을 구분해서 설명한다. '
     'summary 에는 상황 요약, 관련 판례가 말하는 핵심, 확인이 더 필요한 점을 6문장 이내로 쓴다. '
-    'citedIds 에는 summary 에서 실제로 근거로 삼은 판례의 id 만 1~3개 넣는다. 주어지지 않은 id 를 넣지 않는다.'
-)
+    'citedIds 에는 summary 에서 실제로 근거로 삼은 판례의 id 만 1~3개 넣는다. 주어지지 않은 id 를 넣지 않는다. '
+) + _LAWYER_RULES
 
 GENERAL_PROMPT = _COMMON_RULES + (
     '이 상담은 판례 데이터가 없는 기타 분야다. 판례를 언급하거나 인용하지 않는다. '
-    'summary 에는 상황 요약, 일반적으로 확인해 볼 점, 도움을 받을 수 있는 기관 종류를 6문장 이내로 쓴다.'
-)
+    'summary 에는 상황 요약, 일반적으로 확인해 볼 점, 도움을 받을 수 있는 기관 종류를 6문장 이내로 쓴다. '
+) + _LAWYER_RULES
 
 SEARCH_PROMPT = _COMMON_RULES + (
     '이 상담은 판례 데이터가 없는 기타 분야다. Google 검색으로 찾은 공신력 있는 자료(정부·공공기관 안내 등)를 참고해 답한다. '
@@ -69,12 +82,24 @@ QUESTIONS_PROMPT = _COMMON_RULES + (
     '이름, 연락처, 주소, 계좌번호 같은 개인정보를 묻지 않는다. 조언이나 결론을 담지 않는다.'
 )
 
+LAWYER_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'field': {'type': 'string', 'enum': list(LAWYER_FIELDS)},
+        'reason': {'type': 'string'},
+        'questions': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 3},
+        'documents': {'type': 'array', 'items': {'type': 'string'}, 'maxItems': 3},
+    },
+    'required': ['field', 'reason', 'questions', 'documents'],
+}
 ANSWER_SCHEMA = {
     'type': 'object',
-    'properties': {'summary': {'type': 'string'}, 'citedIds': {'type': 'array', 'items': {'type': 'string'}}},
-    'required': ['summary', 'citedIds'],
+    'properties': {'summary': {'type': 'string'}, 'citedIds': {'type': 'array', 'items': {'type': 'string'}},
+                   'lawyer': LAWYER_SCHEMA},
+    'required': ['summary', 'citedIds', 'lawyer'],
 }
-GENERAL_SCHEMA = {'type': 'object', 'properties': {'summary': {'type': 'string'}}, 'required': ['summary']}
+GENERAL_SCHEMA = {'type': 'object', 'properties': {'summary': {'type': 'string'}, 'lawyer': LAWYER_SCHEMA},
+                  'required': ['summary', 'lawyer']}
 QUESTIONS_SCHEMA = {
     'type': 'object',
     'properties': {'questions': {'type': 'array', 'items': {'type': 'string'}}},

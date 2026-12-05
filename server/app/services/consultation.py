@@ -82,7 +82,7 @@ async def make_result(request: ConsultationRequest, mode: str, ai: GeminiService
     # AI 답변이 인용한 판례에는 cited 를 표시한다. 인용 ID는 generate_answer 에서 검색된 판례 안에 있는지 이미 검증한다.
     return ConsultationResult(mode='rag', summary=answer.summary, searchMethod=found.method,
                               precedents=[Precedent(**r, cited=r['id'] in answer.citedIds) for r in found.records],
-                              notice=f'{NOTICE} {AI_NOTICE}')
+                              notice=f'{NOTICE} {AI_NOTICE}', lawyer=answer.lawyer)
 
 
 async def _other_category(request: ConsultationRequest, mode: str, ai: GeminiService | None) -> ConsultationResult:
@@ -106,5 +106,5 @@ async def _other_category(request: ConsultationRequest, mode: str, ai: GeminiSer
         answer = await asyncio.wait_for(ai.generate_general_answer(situation), timeout=max(remaining, 1))
     except (AiUnavailable, asyncio.TimeoutError):
         raise ai_unavailable() from None
-    return ConsultationResult(mode='rag', summary=answer.summary,
+    return ConsultationResult(mode='rag', summary=answer.summary, lawyer=answer.lawyer,
                               notice=f'판례 근거 없음: 기타 분야는 판례 검색 없이 일반 법률 정보로 안내합니다. {NOTICE} {AI_NOTICE}')

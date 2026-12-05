@@ -12,7 +12,7 @@ export function WebSources({ items }: { items?: WebSource[] }) {
     {items.map(item => {
       const host = webUrlHost(item.url);
       return <View key={item.url} style={{ gap: 4 }}>
-        <Button secondary label={item.title} onPress={() => openWebSource(item.url, Alert.alert, Linking.openURL)} />
+        <Button secondary label={item.title} onPress={() => openWebSource(item.url, Alert.alert, (u) => Linking.openURL(u))} />
         {host ? <Text style={s.small}>{webSourceHostNote(host)}</Text> : null}
       </View>;
     })}

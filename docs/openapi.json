@@ -246,6 +246,16 @@
               }
             ],
             "title": "Searchsuggestionshtml"
+          },
+          "lawyer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LawyerGuide"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -268,6 +278,70 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LawyerGuide": {
+        "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "C0108",
+                  "C0102",
+                  "C0111",
+                  "C0107",
+                  "C0106",
+                  "C0105",
+                  "C0301",
+                  "C0302",
+                  "C0303",
+                  "C0403",
+                  "C0402",
+                  "C0401",
+                  "C07",
+                  "C0702",
+                  "C0602",
+                  "C0101",
+                  "C0501"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Questions"
+          },
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 3,
+            "title": "Documents"
+          }
+        },
+        "type": "object",
+        "title": "LawyerGuide",
+        "description": "도움받을 곳 카드에 쓰는 AI 작성 내용. 실제 변호사 정보는 담지 않고, 앱이 '나의 변호사' 검색 주소를 만든다."
       },
       "Precedent": {
         "properties": {
