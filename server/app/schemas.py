@@ -97,34 +97,57 @@ class ConsultationResult(BaseModel):
 
 # ---------- 변호사 찾기 ----------
 
-# 변호사 이름·사무소·전화번호, 광고성 표현, 등록 변호사만 쓸 수 있는 '전문변호사'가 들어간 문장은 버린다.
-# - '관리사무소'처럼 사건 자료에 흔한 말은 막지 않도록 법률 사무소를 가리키는 말만 막는다.
-# - '최고'는 막되 법률 용어 '최고장'·'최고서'(이행 최고서)는 허용한다.
-_BANNED = re.compile(r'추천|최고(?!장|서)|우수|전문\s*변호사|법무법인|법률\s*사무소|변호사\s*사무소|로펌')
-# 전화번호. 금액(예: 100000000원, 15000000원)은 막지 않도록 번호 모양만 본다.
-# - 지역·휴대전화 번호: 0으로 시작하고 구분자가 있는 02-123-4567, 010 1234 5678 / 구분자 없는 휴대전화 01012345678
-# - 대표번호: 15xx~19xx 뒤 4자리(1588-0000, 15880000). 뒤에 금액·수량 단위가 붙으면 번호로 보지 않는다.
-_PHONE = re.compile(
-    r'(?<!\d)0\d{1,2}[-.\s)]+\d{3,4}[-.\s]+\d{4}(?!\d)'
-    r'|(?<!\d)01\d{8,9}(?!\d)'
-    r'|(?<![\d,])1[5-9]\d{2}[-.\s]?\d{4}(?![\d,])(?!\s*(?:원|만|천|억|명|개|건|일|년|%))'
+# 이유·질문·자료에서 버리는 문장. 프롬프트가 이 항목들에 '변호사'라는 낱말을 쓰지 말라고 하므로,
+# '변호사'가 들어간 항목은 모두 버린다('김 변호사', '변호사 상담: 홍길동'처럼 이름을 붙이는 우회를 막는다).
+_LAWYER_WORD = '변호사'
+# 광고성 표현과 법률 사무소. '최고'·'우수'는 광고 꼴만 막고 '최고장'·'채권최고액'·'최고 형량'·'우수관' 같은 말은 허용한다.
+# '관리사무소'처럼 사건 자료에 흔한 말은 막지 않도록 법률 사무소를 가리키는 말만 막는다.
+_BANNED = re.compile(
+    r'추천|최고의|최고\s*(?:예요|에요|입니다|이다|다\b|로\s*꼽|수준|실력|전문|로펌)|업계\s*최고'
+    r'|우수한|우수\s*(?:로펌|전문)|법무법인|법률\s*사무소|로펌'
 )
-# '변호사'는 사람을 가리키지 않는 일반 표현에서만 허용한다. 이 표현을 지운 뒤에도 '변호사'가 남으면
-# ('김 변호사', '박변호사', '변호사 홍길동에게' 등) 특정 변호사를 가리킬 수 있으므로 그 문장을 버린다.
-_ALLOWED_LAWYER = re.compile(
-    r'(?:국선|사선)\s*변호사'
-    r'|변호사\s*(?:상담|선임|비용|수임료|선임료|도움)'
-    r'|변호사(?:와|에게|를|의)\s*(?:상담|선임|도움|비용)'
-)
+# 전화번호 후보: 숫자와 구분자(하이픈·en/em dash·슬래시·점·공백·괄호)가 이어진 부분. 쉼표는 구분자로 보지 않는다.
+_NUMBER_RUN = re.compile(r'\+?\(?\d[\d\s\-\u2013\u2014/.()]*\d|\d')
+_GROUP = re.compile(r'\+?\d+')
+# 숫자 바로 뒤에 붙으면 금액·수량으로 보는 단위
+_UNIT_AFTER = re.compile(r'\s*(?:원|만|천|억|명|개|건|일|년|%)')
+# 대표번호 앞자리. 19xx 는 연도(1998-2003 등)와 겹쳐 넣지 않는다.
+_REPRESENTATIVE = ('15', '16', '18')
+
+
+def _is_phone(digits: str, separated: bool, unit_after: bool) -> bool:
+    """구분자를 지운 숫자열 하나가 전화번호인지. 0으로 시작하는 9~11자리, 대표번호(15·16·18로 시작하는 8자리)."""
+    if digits.startswith('0') and 9 <= len(digits) <= 11:
+        return True
+    if len(digits) == 8 and digits.startswith(_REPRESENTATIVE):
+        # 구분자가 있으면(1588-1234) 뒤 단위와 상관없이 번호, 붙여 쓴 8자리는 뒤에 금액 단위가 없을 때만 번호
+        return separated or not unit_after
+    return False
+
+
+def _has_phone(text: str) -> bool:
+    for run in _NUMBER_RUN.finditer(text):
+        unit_after = bool(_UNIT_AFTER.match(text, run.end()))
+        groups = _GROUP.findall(run.group())
+        # 구분자로 나뉜 묶음을 이어 붙인 모든 구간을 본다(날짜 뒤에 번호가 오는 경우 등).
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups) + 1):
+                part = groups[i:j]
+                digits = ''.join(g.lstrip('+') for g in part)
+                if part[0].startswith('+82'):
+                    digits = '0' + digits[2:].lstrip('0')
+                elif part[0].startswith('+'):
+                    continue
+                if _is_phone(digits, len(part) > 1, unit_after and j == len(groups)):
+                    return True
+    return False
 
 
 def _clean(value, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     text = ' '.join(value.split())
-    if not text or len(text) > limit or _BANNED.search(text) or _PHONE.search(text):
-        return None
-    if '변호사' in _ALLOWED_LAWYER.sub('', text):
+    if not text or len(text) > limit or _LAWYER_WORD in text or _BANNED.search(text) or _has_phone(text):
         return None
     return text
 
