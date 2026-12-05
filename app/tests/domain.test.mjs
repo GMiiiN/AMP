@@ -7,7 +7,11 @@ import {
   makeCase,
   validateAccount,
   draftQuestions,
+  contentKey,
+  editDraft,
   questions,
+  dataForStorage,
+  initialData,
 } from "../src/domain/model.ts";
 const good = () => ({
   ...emptyDraft(),
@@ -99,6 +103,51 @@ test("answers pair with the questions received, or the category template", () =>
     draftQuestions({ category: "임금체불", questions: ["하나뿐"] }),
     questions("임금체불"),
   );
+});
+test("상황을 고치면 추가 질문·답·결과를 비우고, 첨부만 바꾸거나 같은 값을 다시 넣으면 남긴다", () => {
+  const d = {
+    ...good(),
+    questions: ["가?", "나?", "다?"],
+    questionMode: "generated",
+    result: { mode: "rag", summary: "요약", precedents: [], notice: "" },
+  };
+  for (const change of [{ category: "상속" }, { date: "2026-01-02" }, { amount: "" }, { description: "새 내용" }]) {
+    const next = editDraft(d, change);
+    assert.deepEqual(next, { ...d, ...change, questions: undefined, questionMode: undefined, answers: [], result: undefined, beforeEdit: d });
+  }
+  const evidence = [{ id: "a", name: "예시.pdf", size: 1, mimeType: "application/pdf" }];
+  assert.deepEqual(editDraft(d, { evidence }), { ...d, evidence });
+  assert.deepEqual(editDraft(d, { category: d.category }), d);
+});
+test("고치다가 원래 내용으로 되돌리면 질문·답·결과를 되살리고, 편집 전 내용은 기기 저장과 사건 기록에 남기지 않는다", () => {
+  const d = {
+    ...good(),
+    questions: ["가?", "나?", "다?"],
+    questionMode: "generated",
+    result: { mode: "rag", summary: "요약", precedents: [], notice: "" },
+  };
+  // 한 글자 넣었다 지운다.
+  const typed = editDraft(d, { description: d.description + "x" });
+  assert.equal(typed.result, undefined);
+  assert.deepEqual(editDraft(typed, { description: d.description }), d);
+  // 여러 칸을 고쳤다가 모두 되돌린다. 중간 값과 비교하지 않고 고치기 전 내용과 비교한다.
+  let edited = editDraft(d, { amount: "1" });
+  edited = editDraft(edited, { amount: "" });
+  edited = editDraft(edited, { date: "2026-01-02" });
+  assert.equal(edited.result, undefined);
+  edited = editDraft(edited, { date: d.date });
+  assert.equal(edited.result, undefined, "금액이 아직 다르다");
+  assert.deepEqual(editDraft(edited, { amount: d.amount }), d);
+  // 편집 전 내용은 저장하지 않는다.
+  assert.equal(dataForStorage({ ...initialData(), draft: typed }).draft.beforeEdit, undefined);
+  const opts = { title: "급여", memo: "", deadline: "", keepEvidence: true, keepTodos: true, keepResult: true };
+  assert.equal("beforeEdit" in makeCase(typed, opts), false);
+});
+test("답이 같아도 질문이 다르면 다른 내용이고, 아직 답하지 않은 질문은 내용에 넣지 않는다", () => {
+  const asked = { ...good(), questions: ["가?", "나?", "다?"] },
+    other = { ...asked, questions: ["라?", "나?", "다?"] };
+  assert.notEqual(contentKey(asked), contentKey(other));
+  assert.equal(contentKey({ ...asked, answers: [] }), contentKey({ ...other, answers: [] }));
 });
 test("saved cases keep generated questions only together with the result", () => {
   const d = { ...good(), questions: ["가?", "나?", "다?"], questionMode: "generated" },

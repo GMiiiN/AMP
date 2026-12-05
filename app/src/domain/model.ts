@@ -125,7 +125,7 @@ export function resultForCase(result?: ConsultationResult): ConsultationResult |
 export function dataForStorage(data: AppData): AppData {
   return {
     ...data,
-    draft: { ...data.draft, result: resultForCase(data.draft.result) },
+    draft: { ...withoutBeforeEdit(data.draft), result: resultForCase(data.draft.result) },
     cases: data.cases.map((c) => (c.result ? { ...c, result: resultForCase(c.result) } : c)),
   };
 }
@@ -147,7 +147,55 @@ export type Draft = {
   questionMode?: QuestionMode;
   evidence: Evidence[];
   checks: boolean[];
+  /** 상황을 고치기 시작하기 전의 내용. 고친 내용으로 받은 새 질문·결과를 보기 전까지는 원래대로 되돌리면 이때의 질문·답·결과를 되살린다. 새 질문·결과를 보거나 새 답을 고르면 지운다(저장하면 초안째 비운다). */
+  beforeEdit?: Omit<Draft, "beforeEdit">;
 };
+/** 질문과 결과를 요청하는 내용. 요청한 뒤 이 값이 바뀌었으면 늦게 온 응답은 쓰지 않는다. */
+export const contentKey = (d: Draft) =>
+  JSON.stringify([
+    d.category,
+    d.date,
+    d.amount,
+    d.description,
+    Array.from(d.answers, (answer, i) => [d.questions?.[i], answer?.trim() ? answer : "건너뜀"]),
+  ]);
+const situationKey = (d: Draft) =>
+  JSON.stringify([d.category, d.date, d.amount, d.description]);
+/**
+ * 상황을 고친다. 고치기 시작하기 전과 내용이 달라지면 그 내용으로 받은 추가 질문·답·결과를 비운다.
+ * 고치다가 원래 내용으로 되돌리면 비웠던 질문·답·결과를 되살린다. 첨부 변경은 해당 없음.
+ */
+export function editDraft(draft: Draft, change: Partial<Draft>): Draft {
+  const { beforeEdit, ...current } = draft;
+  const base = beforeEdit ?? current;
+  const next = { ...current, ...change };
+  // 상황이 그대로인 변경(첨부, 같은 값 다시 넣기)은 아무것도 비우지 않는다.
+  if (situationKey(next) === situationKey(current)) return { ...draft, ...change };
+  if (situationKey(next) === situationKey(base))
+    return beforeEdit
+      ? {
+          ...next,
+          questions: base.questions,
+          questionMode: base.questionMode,
+          answers: base.answers,
+          result: base.result,
+        }
+      : next;
+  return {
+    ...next,
+    questions: undefined,
+    questionMode: undefined,
+    answers: [],
+    result: undefined,
+    beforeEdit: base,
+  };
+}
+/** 진행 중 상담에서 편집 전 내용(beforeEdit)을 뺀다. 기기 저장과 사건 기록에는 남기지 않는다. */
+export function withoutBeforeEdit(draft: Draft): Draft {
+  const { beforeEdit, ...rest } = draft;
+  void beforeEdit;
+  return rest;
+}
 export type CaseRecord = Draft & {
   id: string;
   title: string;
@@ -237,7 +285,7 @@ export function makeCase(
 ): CaseRecord {
   const now = new Date().toISOString();
   return {
-    ...draft,
+    ...withoutBeforeEdit(draft),
     caseId: undefined,
     id:
       previous?.id ||

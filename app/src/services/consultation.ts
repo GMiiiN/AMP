@@ -1,6 +1,7 @@
 import { isOfficialSource, isWebUrl } from "./officialSource";
 import {
   Draft,
+  contentKey,
   questions,
   ConsultationResult,
   QuestionMode,
@@ -37,12 +38,22 @@ export function requestBody(draft: Draft) {
     date: draft.date,
     amount: draft.amount,
     description: draft.description,
-    answers: draft.answers,
+    // 비었거나 공백뿐인 답은 결과 카드처럼 "건너뜀"으로 보낸다(null 은 서버가 422로 거절한다).
+    answers: Array.from(draft.answers, (answer) => (answer?.trim() ? answer : "건너뜀")),
     // 생성 질문은 서버가 기억하지 않으므로, 받은 질문을 함께 보내 답과 짝짓게 한다.
     ...(draft.questions?.length === 3 ? { questions: draft.questions } : {}),
   };
 }
-async function post(path: string, draft: Draft) {
+const inFlight = new Map<string, ReturnType<typeof send>>();
+/** 같은 내용을 이미 요청하는 중이면 다시 보내지 않고 그 응답을 함께 쓴다(화면을 나갔다가 바로 돌아온 경우). */
+function post(path: string, draft: Draft) {
+  const key = path + contentKey(draft);
+  const request =
+    inFlight.get(key) ?? send(path, draft).finally(() => inFlight.delete(key));
+  inFlight.set(key, request);
+  return request;
+}
+async function send(path: string, draft: Draft) {
   const base = (process.env.EXPO_PUBLIC_API_URL || "").replace(/\/$/, "");
   if (!/^https?:\/\//.test(base))
     throw new ConsultationError("API 주소를 설정해 주세요.");
