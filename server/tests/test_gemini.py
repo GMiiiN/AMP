@@ -273,6 +273,35 @@ class LawyerGuideTests(unittest.TestCase):
              '15881234원밖에 못 받았어요', '15000000원어치 물건', '15000000원씩 나눠 받았나요?', '15000000원의 보증금',
              '15000000원대 손해', '15000000원일까요?', '15000000원조차 못 받았어요', '15881234원가량', '1588명이 서명했나요?'])
 
+    def test_more_particles_and_endings_kept(self):
+        # '만큼·으론·밖엔' 조사와 '였·이었' 어미도 단위 뒤에 올 수 있다. 단위 글자로 시작하는 낱말은 계속 막는다.
+        self.assert_filtered(
+            ['15881234원만한 합의', '15881234 원만한 합의', '15881234원격 상담', '대표전화 15881234 원격 상담 가능'],
+            ['보증금 15000000원만큼은 돌려받을 수 있나요?', '합의금 15000000원으론 치료비가 부족합니다',
+             '보증금 15000000원밖엔 돌려받지 못했어요', '보증금 15000000원짜리였는데 계약서를 분실했어요',
+             '보증금 15000000원이었는데 돌려받지 못했어요'])
+
+    def test_contact_word_needs_boundary(self):
+        # 연락 낱말은 앞이 공백·문장 시작·구두점일 때만 본다('합의문의'의 '문의'는 연락 낱말이 아니다).
+        self.assert_filtered(['(문의) 1588·1234 조의금 반환 상담', '상담,전화 15881234원'],
+                             ['합의문의 15000000원', '합의문의 15881234원 조항'])
+
+    def test_unit_rest_runs_in_linear_time(self):
+        # 겹치는 조사('이'+'나')를 정규식으로 반복하면 지수 시간으로 역추적한다(9차 검토: 66자 약 14초). 끝에서 실패하는 긴 입력도 빨라야 한다.
+        import time
+        from app.schemas import _clean, sanitize_lawyer
+        particles = '이나에서까지만큼으론밖엔짜리'
+        texts = ['15881234원' + '이나' * 300 + '격' * 6, '15881234원' + '이나' * 300,
+                 '15881234원' + (particles * 20)[:104] + '격' * 6, '15881234원' + (particles * 20)[:110]]
+        for text in texts:
+            with self.subTest(length=len(text), tail=text[-1]):
+                start = time.perf_counter()
+                _clean(text, 1000)
+                sanitize_lawyer({'field': 'C0108', 'reason': text[:120], 'questions': [text[:100]], 'documents': [text[:60]]})
+                self.assertLess(time.perf_counter() - start, 0.1)
+        self.assertIsNone(_clean('15881234원' + '이나' * 50 + '격' * 6, 1000))
+        self.assertIsNotNone(_clean('15000000원' + '이나' * 50, 1000))
+
     def test_descending_or_glued_list_is_phone(self):
         # 가운뎃점 나열은 항목이 커지는 차례일 때만 나열로 본다(1588·1234는 번호). 이메일 판정도 가운뎃점을 점으로 본다.
         self.assert_filtered(
