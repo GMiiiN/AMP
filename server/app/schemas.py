@@ -112,11 +112,11 @@ _BANNED = re.compile(
 
 # ---- 전화번호: 숫자 덩어리 단위로 판단한다 ----
 # 판단용 사본은 NFKC(전각 숫자·기호를 반각으로, 분해된 한글을 합침)로 바꾸고, 여러 대시를 하이픈으로,
-# 가운뎃점(·, •, ・)을 점으로 모은다(010·1234·5678 도 번호 구분자로 본다).
-_SEPARATORS = str.maketrans({**{c: '-' for c in '\u2010\u2011\u2012\u2013\u2014\u2212\ufe63\uff0d'},
-                             **{c: '.' for c in '\u00b7\u2022\u2027\u30fb\uff65'}})
-# 숫자 덩어리: 숫자와 그 사이의 구분자(하이픈·점·슬래시·공백·괄호·쌍점)로 이어진 부분. 앞의 '+'·'('도 함께 잡는다.
-_SPAN = re.compile(r'(?:\+\s*)?\(?\d(?:[\s\-/.():]*\d)*')
+# 여러 가운뎃점(·, •, ‧, ・, ㆍ, ∙, ⋅)을 '·' 하나로 모은다. 가운뎃점은 나열 구분자로도 쓰이므로 판단할 때까지 남겨 둔다.
+_SEPARATORS = str.maketrans({**{c: '-' for c in '\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe63\uff0d'},
+                             **{c: '·' for c in '\u2022\u2027\u30fb\uff65\u318d\u119e\u2219\u22c5'}})
+# 숫자 덩어리: 숫자와 그 사이의 구분자(하이픈·점·가운뎃점·슬래시·공백·괄호·쌍점)로 이어진 부분. 앞의 '+'·'('도 함께 잡는다.
+_SPAN = re.compile(r'(?:\+\s*)?\(?\d(?:[\s\-/.·():]*\d)*')
 # 완전한 날짜(2024.01.01, 2024-1-1, 2024. 1. 1.)와 날짜+시각·시각 범위(괄호 가능), 날짜 범위, 시각과 시각 범위
 # (15:00-18:00). 덩어리 전체가 이 모양일 때만 날짜로 본다(앞뒤가 숫자로 이어지면 날짜가 아니다).
 _DATE = r'(?:19|20)\d{2}\s*[./-]\s*(?:0?[1-9]|1[0-2])\s*[./-]\s*(?:0?[1-9]|[12]\d|3[01])\.?'
@@ -127,17 +127,23 @@ _FULL_DATE = re.compile(rf'{_STAMP}(?:(?:\s*-\s*|\s+){_STAMP})?|{_TIMES}')
 # 금액: 덩어리가 숫자 하나(앞에 날짜가 있어도 됨)이고 바로 뒤에 단위 낱말이 올 때. 0으로 시작하는 숫자는 금액이 아니다
 # (01012345678 원만 합의). 범위(1500-2000)는 '만·천·억 원'이 붙을 때만 금액으로 본다(1588-1234원은 번호).
 _AMOUNT = re.compile(rf'(?:{_STAMP}\s+)?([1-9]\d*)|([1-9]\d*[-/]\d+)')
-# 단위 뒤의 조사·어미는 막지 않고('원인가요', '원이라면', '원까지는'), 단위가 아닌 낱말이 되는 글자만 막는다
-# ('원하시면'·'원본'·'원고'·'원래'·'원칙'·'원문'·'원만한'·'명의'·'명절'·'명함'. '만기'·'억울'은 '원'이 없어 단위가 아니다).
-_NOT_UNIT = r'(?!(?<=원)(?:하|본|고|래|칙|문|만[하한히])|(?<=명)(?:의|절|함|령|칭))'
-_UNIT = re.compile(rf'\s*(?:(?:[만천억]\s*)?원|명){_NOT_UNIT}')
-_BIG_UNIT = re.compile(rf'\s*[만천억]\s*원{_NOT_UNIT}')
+# 단위 바로 뒤가 조사·어미가 시작하는 글자이거나 한글이 아니거나 끝일 때만 단위로 본다('원인가요'·'원이라면'·'원까지는'·
+# '원어치'·'원씩'·'명이'·'명 정도'). 그 밖의 글자가 오면 낱말의 일부다('원격'·'원스톱'·'원룸'·'원장'·'원하시면'·'원본'·'명예'·
+# '명확한'·'명동'·'명의'). '원만한'은 '만'이 조사로도 쓰여 따로 막는다.
+_UNIT_END = (r'(?:(?<=원)(?![만][하한히])(?=[이인일입을은과의에으씩짜정가쯤대어만도보부처뿐마조밖까]|[^가-힣]|$)'
+             r'|(?<=명)(?=[이인일입을은과와에으씩정가쯤도만보부처뿐마조밖까중]|[^가-힣]|$))')
+_UNIT = re.compile(rf'\s*(?:(?:[만천억]\s*)?원|명){_UNIT_END}')
+_BIG_UNIT = re.compile(rf'\s*[만천억]\s*원{_UNIT_END}')
 # 0 앞자리 번호: 숫자 묶음이 시작하는 자리부터 구분자를 지우고 이어 붙인 숫자열이 이 모양으로 시작하면 번호로 본다
 # (유효한 0 앞자리 + 자릿수: 02 9자리, 지역·휴대폰·060·070·080 10자리, 050X 11자리 이상).
 _ZERO_PHONE = re.compile(r'0(?:2\d{7}|[3-6][1-5]\d{7}|1[016-9]\d{7}|50\d{8}|[678]0\d{7})')
 # 15·16·18 대표번호: 8자리 한 묶음, 또는 4자리 묶음 바로 뒤의 4자리 묶음. 19xx 는 연도 범위(1998-2003)와 겹쳐 넣지 않는다.
 _REP_EIGHT = re.compile(r'1[568]\d{6}')
 _REP_FOUR = re.compile(r'1[568]\d{2}')
+# 가운뎃점 나열(1500·1600만 원, 제1588·1589조, 1592·1597년): 항목마다 0으로 시작하지 않는 숫자이고 나열 뒤에 '만·천·억 원'이나
+# '년'·'조'(뒤는 조사이거나 한글이 아님)가 올 때. 금액 범위처럼 '원'·'명'만으로는 나열로 보지 않는다(1588·1234원은 번호).
+_LIST_NUMBER = re.compile(r'[1-9]\d*')
+_LIST_UNIT = re.compile(rf'{_BIG_UNIT.pattern}|\s*[년조](?=[의에은는을를와과도만부까]|[^가-힣]|$)')
 
 
 def _is_amount(span: str, after: str) -> bool:
@@ -162,10 +168,22 @@ def _is_phone(groups: list[str]) -> bool:
     return False
 
 
+def _is_list(span: str, after: str) -> bool:
+    """가운뎃점으로 나뉜 항목이 모두 날짜이거나, 모두 숫자이고 뒤에 나열 단위가 오면 나열로 본다."""
+    items = [item.strip() for item in span.split('·')]
+    if len(items) < 2:
+        return False
+    return (all(_FULL_DATE.fullmatch(item) for item in items)
+            or (all(_LIST_NUMBER.fullmatch(item) for item in items) and bool(_LIST_UNIT.match(after))))
+
+
 def _has_phone(copy: str) -> bool:
     for match in _SPAN.finditer(copy):
-        span = match.group()
-        if _FULL_DATE.fullmatch(span) or _is_amount(span, copy[match.end():]):
+        span, after = match.group(), copy[match.end():]
+        if _is_list(span, after):
+            continue
+        span = span.replace('·', '.')  # 나열이 아니면 가운뎃점은 점과 같은 구분자다(2024·01·01, 010·1234·5678)
+        if _FULL_DATE.fullmatch(span) or _is_amount(span, after):
             continue
         if _is_phone(_digit_groups(span)):
             return True
