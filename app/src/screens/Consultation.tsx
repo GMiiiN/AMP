@@ -211,16 +211,16 @@ export function Situation() {
 export function Questions() {
   const { data, update } = useApp(),
     focused = useIsFocused(),
+    [saved, setIndex] = useState(0),
+    // error: 답을 고르지 않고 넘어가려 할 때의 안내. loadError: 질문 요청 실패(이때만 다시 불러오기 버튼).
     [error, setError] = useState(""),
+    [loadError, setLoadError] = useState(""),
     [retry, setRetry] = useState(0);
   const d = data.draft;
   const list = d.questions?.length === 3 ? d.questions : [];
   const loaded = list.length > 0;
-  // 상황을 고치면 같은 질문 화면이 스택에 여러 개 남을 수 있다. 질문 목록이 바뀌면 어느 화면이든 첫 질문부터 보여 준다.
-  const listKey = JSON.stringify(list),
-    [position, setPosition] = useState({ listKey, index: 0 }),
-    index = position.listKey === listKey ? position.index : 0,
-    setIndex = (i: number) => setPosition({ listKey, index: i });
+  // 상황을 고치면 답이 비고 같은 질문 화면이 스택에 여러 개 남을 수 있다. 어느 화면이든 첫 빈 질문보다 뒤로는 가지 않는다.
+  const index = Math.min(saved, [0, 1, 2].find((i) => !d.answers[i]?.trim()) ?? 2);
   // 상황 입력 화면에서 검사를 통과하지 못하는 내용으로 고치고 돌아왔으면 요청하지 않는다.
   const invalid = validateDraft(d);
   useEffect(() => {
@@ -238,14 +238,13 @@ export function Questions() {
                   ...a.draft,
                   questions: q.questions,
                   questionMode: q.mode,
-                  beforeEdit: undefined,
                 },
               }
             : a,
         );
       })
       .catch((e) =>
-        setError(
+        setLoadError(
           errorMessage(
             e,
             "질문을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.",
@@ -254,12 +253,14 @@ export function Questions() {
       );
   }, [focused, loaded, invalid, retry]);
   function answer(value: string) {
+    // 답한 질문에 머문다(앞서 더 뒤의 질문에 있던 화면이 답하자마자 넘어가지 않게).
+    setIndex(index);
     update((a) => {
       // 질문이 오기 전에는 답할 수 없고, 같은 답을 다시 눌러도 결과를 새로 받지 않는다.
       if (!loaded || a.draft.answers[index] === value) return a;
       const answers = [...a.draft.answers];
       answers[index] = value;
-      return { ...a, draft: { ...a.draft, result: undefined, answers } };
+      return { ...a, draft: { ...a.draft, result: undefined, answers, beforeEdit: undefined } };
     });
   }
   function next(skip = false) {
@@ -268,20 +269,9 @@ export function Questions() {
       setError("답변을 선택하거나 건너뛰기를 눌러 주세요.");
       return;
     }
-    if (index < 2) {
-      setError("");
-      setIndex(index + 1);
-      return;
-    }
-    // 결과는 세 답을 모두 넣어 요청한다. 앞 질문에 답이 비어 있으면 그 질문으로 보낸다.
-    const empty = [0, 1].find((i) => !d.answers[i]?.trim());
-    if (empty !== undefined) {
-      setIndex(empty);
-      setError("답하지 않은 질문이 있어요. 답변을 선택하거나 건너뛰기를 눌러 주세요.");
-      return;
-    }
     setError("");
-    router.push("/result");
+    if (index < 2) setIndex(index + 1);
+    else router.push("/result");
   }
   const choices =
     index === 2
@@ -343,7 +333,7 @@ export function Questions() {
           <Text accessibilityRole="alert" style={s.error}>
             {invalid} &quot;이전&quot;을 눌러 상황을 고쳐 주세요.
           </Text>
-        ) : error ? null : (
+        ) : loadError ? null : (
           <View style={{ gap: 8, marginBottom: 24 }}>
             <ActivityIndicator />
             {usesApi ? (
@@ -385,14 +375,15 @@ export function Questions() {
         multiline
         maxLength={1000}
       />
-      {error ? (
+      {error ? <Text style={s.error}>{error}</Text> : null}
+      {loadError ? (
         <>
-          <Text style={s.error}>{error}</Text>
+          <Text style={s.error}>{loadError}</Text>
           <Button
             secondary
             label="질문 다시 불러오기"
             onPress={() => {
-              setError("");
+              setLoadError("");
               setRetry((v) => v + 1);
             }}
           />
@@ -421,7 +412,7 @@ export function Result() {
       .then((r) =>
         update((a) =>
           contentKey(a.draft) === key
-            ? { ...a, draft: { ...a.draft, result: r, beforeEdit: undefined } }
+            ? { ...a, draft: { ...a.draft, result: r } }
             : a,
         ),
       )

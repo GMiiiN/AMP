@@ -138,7 +138,7 @@ export type Draft = {
   questionMode?: QuestionMode;
   evidence: Evidence[];
   checks: boolean[];
-  /** 상황을 고치기 시작하기 전의 내용. 고치다가 원래대로 되돌리면 이때의 질문·답·결과를 되살린다. 질문이나 결과를 새로 받으면 지운다. */
+  /** 상황을 고치기 시작하기 전의 내용. 고치다가 원래대로 되돌리면 이때의 질문·답·결과를 되살린다. 새 답을 고르면 지운다(저장하면 초안째 비운다). */
   beforeEdit?: Omit<Draft, "beforeEdit">;
 };
 /** 질문과 결과를 요청하는 내용. 요청한 뒤 이 값이 바뀌었으면 늦게 온 응답은 쓰지 않는다. */
